@@ -4,9 +4,10 @@ Local push-to-talk dictation for **Windows, macOS and Linux**, in the spirit of 
 Hold a key, talk, let go, and the text appears in whatever app has focus. Speech recognition
 runs on your machine with **NVIDIA Parakeet TDT 0.6B v3**; no audio leaves your computer.
 
-The pill at the bottom of your screen while you talk:
+The floating dock follows your voice and shrinks to a slim bar when you finish.
+[Watch the 10-second animation](docs/dock.mp4) rendered with simulated microphone levels.
 
-![The dictation pill: idle, listening, hands-free, transcribing, messages](docs/pill.png)
+![The dock in idle, listening, hands-free, transcription, command and read-aloud modes](docs/pill.png)
 
 The app window (tray icon → Open): your dictations, dictionary and settings.
 
@@ -97,7 +98,9 @@ Where things live:
 ### Developer setup
 Clone the repo and run `install.ps1` (Windows) or `./install.sh` (macOS/Linux) inside it: you get
 an editable install in `.venv` with shortcuts pointing at your checkout. Update it with `git pull`;
-the in-app updater leaves developer copies alone. `python -m pytest` runs the tests.
+the in-app updater leaves developer copies alone. For the same CPU environment as CI, run
+`uv sync --locked --python 3.13 --extra cpu --extra dev`. Set `QT_QPA_PLATFORM=offscreen`
+and run `python -m pytest` in the virtual environment.
 
 ## The app
 
@@ -268,6 +271,11 @@ john.smith@gmail.com, "whispa dot io slash docs" → whispa.io/docs, "20 dollars
 point"** before each item to make a list. Each rule needs a clear shape (a real domain ending, a
 number next to the unit), so "the dot com bubble" or "lost 5 pounds" stay as they are. Settings →
 Writing → Smart formatting.
+
+Say “version four point zero point three” or “version four dot oh dot three” for
+**version 4.0.3**. Two-part versions like **v4.0** need “version” or “v” in front.
+Three or more parts also work on their own. If AI cleanup changes a version number,
+Murmr keeps the original formatted dictation.
 
 ### Meeting notes and live captions
 **Meetings** in the sidebar (or the tray menu): **Start meeting notes** when a call begins.
@@ -467,6 +475,8 @@ whispa/
   reading_prompts.py the built-in sentences
   inject.py    clipboard paste with restore / typing / wtype (never presses Enter)
   overlay.py   frameless, non-activating, always-on-top Qt pill with animations
+  dictation.py shared formatting and AI cleanup for dictation and history
+  meeting_tasks.py  text checkpoints, shutdown saves and meeting summaries
   card.py      "no text field" copy card
   window.py    the app window: Home (history + stats), Dictionary, Settings
   widgets.py   switch, keycap shortcut recorder, stat cards;  theme.py: light/dark styles

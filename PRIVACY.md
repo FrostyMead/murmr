@@ -17,7 +17,11 @@ server you point Murmr at yourself, and problem reports you decide to send.
   anything unless you also set `"allow_remote": true` (only a loopback address or `localhost`
   counts as this computer; requests ignore proxies and redirects; one-click AI setup only
   installs on this computer). With that set, the text you dictate, and meeting transcripts
-  you summarize, go to that server under its own privacy terms.
+  you summarize, go to that server under its own privacy terms. Command Mode also sends your
+  instruction and selected text. Custom prompts and language instructions go with the request.
+  Murmr leaves out the app name, vocabulary list and names from the screen unless you set
+  `"share_remote_context": true` inside `llm_cleanup`. Words used to correct a transcript
+  locally can still appear in the corrected text.
 - **Sync (off by default)** talks only to your own computers that you paired with a code, on
   your local network, encrypted. It shares your Dictionary and, only where you switch them on
   (on both computers), speech models and voices made from your recordings. Never recordings,
@@ -31,7 +35,9 @@ server you point Murmr at yourself, and problem reports you decide to send.
 - **History:** your dictations, as heard and as pasted, for a year by default (Settings →
   History: forever, 1 year, 90/30/7 days, or off). "Delete all history" removes them now.
 - **Dictionary:** your words, corrections and snippets.
-- **Meetings:** transcripts and summaries (text only, no audio) until you delete them.
+- **Meetings** keep transcripts and summaries as text until you delete them. During note-taking,
+  Murmr periodically saves a local text draft for recovery after an interruption. The final
+  transcript replaces the draft. Captions alone create no draft. No meeting audio is saved.
 - **Logs** (`whispa.log`, up to 3 MB, older lines rotate out; `crash.log` if Murmr ever
   freezes): times, which app you dictated into, how long things took and errors. Not what
   you say or write: dictated text, Command Mode instructions, AI answers, learned words,

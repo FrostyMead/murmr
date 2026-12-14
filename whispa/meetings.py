@@ -746,16 +746,54 @@ def to_markdown(meeting: dict) -> str:
 class MeetingStore:
     """One JSON file per meeting in <config>/meetings. Text only, no audio."""
 
+    # The UI and background workers use distinct instances of the same store.
+    _lock = threading.RLock()
+
     def __init__(self, root: Path):
         self.root = root
 
     def save(self, meeting: dict) -> str:
+        with self._lock:
+            return self._write(meeting)
+
+    def _write(self, meeting: dict) -> str:
         self.root.mkdir(parents=True, exist_ok=True)
         meeting.setdefault("id", time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6])
         tmp = self.root / f"{meeting['id']}.json.tmp"
         tmp.write_text(json.dumps(meeting, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.root / f"{meeting['id']}.json")
         return meeting["id"]
+
+    def update(self, mid: str, edit: Callable[[dict], None]) -> bool:
+        """Apply changes to the current revision only if it still exists."""
+        with self._lock:
+            current = self.load(mid)
+            if current is None:
+                return False
+            edit(current)
+            self._write(current)
+            return True
+
+    def save_summary(self, original: dict, **fields) -> None:
+        def apply(current):
+            if current["lines"] == original["lines"]:
+                current.update(fields)
+            else:
+                current["summary_error"] = "Transcript changed. Summarize again to use the latest text."
+
+        self.update(original["id"], apply)
+
+    def recover(self) -> None:
+        """Publish interrupted notes once, before any new sessions start."""
+        with self._lock:
+            for draft in (self.root / "pending").glob("*.json"):
+                try:
+                    if (self.root / draft.name).exists():
+                        draft.unlink()
+                    else:
+                        draft.replace(self.root / draft.name)
+                except OSError:
+                    log.exception("Could not recover meeting notes")
 
     def load(self, meeting_id: str) -> dict | None:
         try:
@@ -775,8 +813,10 @@ class MeetingStore:
         return out
 
     def delete(self, meeting_id: str) -> None:
-        (self.root / f"{meeting_id}.json").unlink(missing_ok=True)
+        with self._lock:
+            (self.root / "pending" / f"{meeting_id}.json").unlink(missing_ok=True)
+            (self.root / f"{meeting_id}.json").unlink(missing_ok=True)
 
     def delete_all(self) -> None:
         for p in self.root.glob("*.json") if self.root.exists() else []:
-            p.unlink(missing_ok=True)
+            self.delete(p.stem)

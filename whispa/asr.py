@@ -198,16 +198,26 @@ class Transcriber:
             self._turns.release()
 
     def load(self) -> None:
+        self.ready.clear()
+        self.error = None
+        try:
+            self._load_with_fallback()
+        except Exception as exc:
+            # Only expose a terminal failure to waiting recordings. A second attempt
+            # with the base model or CPU may still succeed.
+            self.error = exc
+            raise
+
+    def _load_with_fallback(self) -> None:
         try:
             self._load_model()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             if local_model_dir(self.model_name) is None and Path(self.model_name).anchor == "":
                 raise
-            # A tuned/local model that won't load must never leave you without dictation.
             log.error("Model %s failed to load (%s); using the base model", self.model_name, exc)
             self.fallback_reason = str(exc) or exc.__class__.__name__
             self.model_name = BASE_MODEL
-            self.error = None
+            self._model = None
             self._load_model()
 
     def _load_model(self) -> None:
@@ -219,11 +229,12 @@ class Transcriber:
             self._warmup()
         except Exception as exc:  # noqa: BLE001
             if label == "CPU":
-                self.error = exc
                 raise
             log.warning("Loading on %s failed (%s); falling back to CPU", label, exc)
             label = "CPU"
-            self._model = _load(self.model_name, self._quant(label), ["CPUExecutionProvider"])
+            self._model = None
+            so, tuned = self._lean_options(["CPUExecutionProvider"])
+            self._model = _load(self.model_name, self._quant(label), tuned, so)
             self._warmup()
         self.backend = label
         log.info("Loaded %s on %s in %.1fs", self.model_name, label, time.perf_counter() - t0)

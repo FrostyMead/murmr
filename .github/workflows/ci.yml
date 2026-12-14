@@ -1,4 +1,4 @@
-# Tests on Windows and macOS for every push and pull request.
+# Tests on Windows, macOS and Linux for every push and pull request.
 # The in-app updater only offers commits whose CI run passed, so a broken change
 # never reaches an installed Murmr.
 name: CI
@@ -14,18 +14,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - name: Linux audio and Qt libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libportaudio2 libegl1 libxkbcommon0
       - name: Install
         shell: bash
         run: |
-          uv venv --python 3.13
-          uv pip install -e ".[cpu,dev]"
+          uv sync --locked --python 3.13 --extra cpu --extra dev
+          uv pip check
       - name: Test
         shell: bash
         run: |

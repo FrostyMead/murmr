@@ -72,12 +72,17 @@ def apply_terms(text: str, terms: list[str], threshold: float = 0.84, min_len: i
     prepared.sort(key=lambda t: len(t[0]), reverse=True)
     sizes = sorted({s for _, _, n in prepared for s in (max(1, n - 1), n, n + 1)})
     index = _span_index(text, sizes)
+    # Score against the original words. Sequential rewrites can turn an exact
+    # dictionary name into a different, similar name or eat the next short word.
+    candidates = []
     for term, key, n in prepared:
         for size in (max(1, n - 1), n, n + 1) if n > 1 else (1, 2):
-            changed = False
-            guard = len(text) + 1  # a replaced span: nothing overlapping it is touched
             for start, end, cand, ckey in index.get((key[0], size), ()):
-                if cand == term or end > guard:
+                if ckey == key:
+                    candidates.append((1., len(key), start, end, term if case_only else cand))
+                    continue
+                if size != n and (size > n or not case_only):
+                    # Only combine split words on an exact match, e.g. "Py Torch".
                     continue
                 total = len(ckey) + len(key)
                 if 2 * min(len(ckey), len(key)) < threshold * total:
@@ -86,13 +91,18 @@ def apply_terms(text: str, terms: list[str], threshold: float = 0.84, min_len: i
                                       or ckey.startswith(key) or key.startswith(ckey)):
                     continue  # same word, not heard as a name, or just "Gather"/"gathers"
                 m = difflib.SequenceMatcher(None, ckey, key)
-                if m.real_quick_ratio() >= threshold and m.quick_ratio() >= threshold and \
-                        m.ratio() >= threshold:
-                    text = text[:start] + term + text[end:]  # spans run from the end: safe
-                    changed = True
-                    guard = start
-            if changed:  # every occurrence of this term is fixed; re-read the text once
-                index = _span_index(text, sizes)
+                if m.quick_ratio() >= threshold and (score := m.ratio()) >= threshold:
+                    candidates.append((score, len(key), start, end, term))
+    used = set()
+    edits = []
+    for _, _, start, end, term in sorted(candidates, reverse=True):
+        span = range(start, end)
+        if used.isdisjoint(span):
+            used.update(span)
+            if text[start:end] != term:
+                edits.append((start, end, term))
+    for start, end, term in sorted(edits, reverse=True):
+        text = text[:start] + term + text[end:]
     return text
 
 
@@ -108,6 +118,8 @@ def _span_index(text: str, sizes: list[int]) -> dict[tuple[str, int], list]:
         for i in range(len(words) - size, -1, -1):
             start, end = words[i].start(), words[i + size - 1].end()
             cand = text[start:end]
+            if size > 1 and any(c in cand for c in ".,!?;:\n"):
+                continue
             ckey = _KEY_RE.sub("", cand.lower())
             if ckey:
                 out.setdefault((ckey[0], size), []).append((start, end, cand, ckey))

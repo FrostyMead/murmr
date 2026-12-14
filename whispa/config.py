@@ -89,6 +89,7 @@ class LLMCleanup:
     # Text is only sent to a server on this computer. A server elsewhere (a cloud API, another
     # machine) also needs this set to true: your dictations would leave this computer.
     allow_remote: bool = False
+    share_remote_context: bool = False  # also include vocabulary, screen names and app name
     auto_model: bool = True  # Murmr picks the model for this computer (ai_choice.py)
     measured_s: float = 0.0  # how long a clean-up took here when the model was chosen
     apple_os: str = ""  # macOS version Apple's model was checked on (re-checked after updates)

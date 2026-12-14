@@ -63,6 +63,53 @@ def test_no_page_is_wider_than_the_window(window, width):
     assert (w.side.width() < 100) == (width < w.COMPACT_BELOW)  # icons-only sidebar when narrow
 
 
+def test_settings_search_and_device_refresh(window):
+    app, w = window
+    settings = w.settings
+    w.show_page(w.pages.indexOf(settings))
+    settings.find_setting.setText("push to talk")
+    results = [h.text() for h, card, link in settings._sections if card.isVisible()]
+    assert "Shortcuts" in results and "Updates" not in results
+    settings.find_setting.setText("nonexistent setting")
+    assert settings.no_settings.isVisible()
+    settings.find_setting.clear()
+    assert not settings.no_settings.isVisible()
+    settings.ctl.cfg.input_device = "usb"
+    changes = []
+    settings.mic.currentIndexChanged.connect(changes.append)
+    settings.set_microphones([])
+    assert settings.mic.currentData() == "usb"
+    settings.set_microphones([("Studio mic", "usb")])
+    assert settings.mic.currentText() == "Studio mic" and not changes
+
+
+def test_history_paging_and_search(window):
+    import json
+
+    from whispa.window import EntryRow
+
+    app, w = window
+    home = w.home
+    with home.ctl.history_path.open("w", encoding="utf-8") as f:
+        for i in range(42):
+            print(json.dumps({"text": f"item {i}", "t": time.time() - 42 + i}), file=f)
+
+    def entries():
+        return [row.entry["text"] for i in range(home.list.count())
+                if isinstance(row := home.list.itemAt(i).widget(), EntryRow)]
+
+    home.refresh()
+    assert len(entries()) == 30 and entries()[0] == "item 41"
+    home._more()
+    assert len(entries()) == 42
+    home.search.setText("item 0")
+    home.refresh()
+    assert entries() == ["item 0"]
+    home.search.clear()
+    home.refresh()
+    assert len(entries()) == 30
+
+
 def test_settings_jumps_to_updates(window):
     app, w = window
     w.resize(900, 600)

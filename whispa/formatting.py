@@ -6,6 +6,7 @@
             (not pounds: "lost 5 pounds" is usually weight)
 * percent:  "50 percent", "12.5 per cent" -> 50%, 12.5%
 * times:    "330 pm", "3.30 p.m.", "3 30 pm" -> 3:30 pm
+* versions: "version four point oh point three" -> version 4.0.3
 
 Every rule needs an unambiguous shape (a real domain ending, a number next to the unit),
 so ordinary sentences ("the dot com bubble", "at the station") are left alone.
@@ -14,6 +15,52 @@ so ordinary sentences ("the dot com bubble", "at the station") are left alone.
 from __future__ import annotations
 
 import re
+
+# Restrict number words to an explicit version label or a dotted sequence.
+# Never consume a sentence break ("version four. Three people ...").
+_SMALL = {word: str(i) for i, word in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen".split())}
+_SMALL["oh"] = "0"
+_SMALL["o"] = "0"
+_TENS = {word: i * 10 for i, word in enumerate(
+    "twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+_UNIT = r"(?:one|two|three|four|five|six|seven|eight|nine)"
+_PART = rf"(?:\d+|(?:{'|'.join(_TENS)})(?:[ -]{_UNIT})?|{'|'.join(_SMALL)})"
+_SEP = r"(?:[ \t]+(?:dot|point)[ \t]+|[ \t]*\.(?=\d)|\.(?=[a-z]))"
+_VERSION = re.compile(
+    rf"(?<![\w.])(?:(?P<label>version[ \t]+|v[ \t]*)(?P<tag>{_PART}(?:{_SEP}{_PART})+)"
+    rf"|(?P<bare>{_PART}(?:{_SEP}{_PART}){{2,}}))(?!\w)", re.I)
+_WRITTEN_VERSION = re.compile(r"(?<!\w)(?:version\s+|v)(\d+(?:\.\d+)+)|(?<!\w)(\d+(?:\.\d+){2,})", re.I)
+_SPACED_VERSION = re.compile(r"\b(version[ \t]+|v[ \t]*)(\d+(?:[ \t]*\.[ \t]*\d+){2,})(?!\w)", re.I)
+
+
+def versions(text: str) -> str:
+    def number(part: str) -> str:
+        first, *rest = part.lower().replace("-", " ").split()
+        if first in _TENS:
+            return str(_TENS[first] + (int(_SMALL[rest[0]]) if rest else 0))
+        return _SMALL.get(first, first)
+
+    def convert(m: re.Match) -> str:
+        label = m["label"] or ""
+        if label.strip().lower() == "v":
+            label = label[0]
+        parts = re.split(_SEP, m["tag"] or m["bare"], flags=re.I)
+        return label + ".".join(number(part) for part in parts)
+
+    # Some recognizers insert spaces after every period. Only join numeric
+    # components with an explicit label and at least two separators.
+    text = _SPACED_VERSION.sub(lambda m: m[1] + "".join(m[2].split()), text)
+    return _VERSION.sub(convert, text)
+
+
+def preserve_versions(original: str, edited: str) -> str:
+    """An AI edit must not change a version, including trailing zero components."""
+    edited = versions(edited)
+    expected = [a or b for a, b in _WRITTEN_VERSION.findall(original)]
+    actual = [a or b for a, b in _WRITTEN_VERSION.findall(edited)]
+    return original if expected and expected != actual else edited
 
 _TLDS = ("com|org|net|io|ai|dev|app|co|uk|nz|au|ca|us|de|fr|es|it|nl|ie|in|edu|gov|me|info|"
          "biz|tv|xyz|tech|cloud|so|gg|ly|sh|fm")
@@ -93,6 +140,7 @@ def times(text: str) -> str:
 
 
 def smart_format(text: str) -> str:
+    text = versions(text)
     text = emails(text)
     text = websites(text)
     text = money(text)

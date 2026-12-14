@@ -16,7 +16,7 @@ from typing import Protocol
 from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QGridLayout, QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLabel, QLayout,
-                               QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy,
+                               QLineEdit, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy,
                                QStackedWidget,
                                QVBoxLayout, QWidget)
 
@@ -26,7 +26,7 @@ from .config import config_dir as config_mod_dir
 from .hotkey import Hotkey
 from .icons import app_icon, app_pixmap
 from .learn import Dictionary
-from .widgets import HotkeyField, Label, StatCard, Switch, card, guard_wheel, nav_icon, setting_row
+from .widgets import HotkeyField, Label, StatCard, Switch, VoiceBanner, card, guard_wheel, nav_icon, setting_row
 
 TYPING_WPM = 40  # average typing speed, for the "time saved" estimate
 
@@ -196,9 +196,10 @@ def _page(title: str, subtitle: str) -> tuple[QScrollArea, QVBoxLayout]:
     lay = QVBoxLayout(inner)
     lay.setContentsMargins(40, 32, 40, 32)
     lay.setSpacing(12)
-    h = Label(title)
-    h.setObjectName("h1")
-    lay.addWidget(h)
+    if title:
+        h = Label(title)
+        h.setObjectName("h1")
+        lay.addWidget(h)
     if subtitle:
         s = Label(subtitle)
         s.setObjectName("sub")
@@ -233,8 +234,8 @@ class EntryRow(QFrame):
         self._relay = _Relay()
         self._relay.done.connect(self._redone)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 8, 6, 8)
-        lay.setSpacing(14)
+        lay.setContentsMargins(14, 13, 12, 13)
+        lay.setSpacing(10)
         t = Label(_time_label(entry.get("t", 0)))
         t.setObjectName("time")
         t.setFixedWidth(62)
@@ -249,6 +250,7 @@ class EntryRow(QFrame):
             body.addWidget(cmd)
         text = Label(entry["text"])
         text.setObjectName("entry")
+        text.setTextFormat(Qt.TextFormat.PlainText)
         text.setWordWrap(True)
         text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -275,48 +277,37 @@ class EntryRow(QFrame):
             row.addStretch(1)
             body.addLayout(row)
         lay.addLayout(body, 1)
-        self.paste = QPushButton("Paste")
-        self.paste.setObjectName("icon")
-        self.paste.setToolTip("Paste into the app you were just using")
-        self.paste.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.paste.clicked.connect(lambda: on_paste and on_paste(self.entry["text"]))
         self.copy = QPushButton("Copy")
         self.copy.setObjectName("icon")
+        self.copy.setFixedWidth(64)
         self.copy.setCursor(Qt.CursorShape.PointingHandCursor)
         self.copy.clicked.connect(self._copy)
-        self.delete = QPushButton("✕")
-        self.delete.setObjectName("icon")
-        self.delete.setToolTip("Delete from history")
-        self.delete.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.delete.clicked.connect(lambda: on_delete(self))
-        self.original = None
-        if differs:  # what was heard, before tidying (the history keeps both)
-            self.original = QPushButton("Original")
-            self.original.setObjectName("icon")
-            self.original.setToolTip("Show what Murmr heard, before tidying it")
-            self.original.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.original.clicked.connect(lambda: self.heard.setVisible(not self.heard.isVisible()))
-        self.redo = None
+        more = QPushButton("•••")
+        more.setFixedWidth(32)
+        more.setObjectName("menu")
+        more.setAccessibleName("Dictation actions")
+        more.setToolTip("More actions")
+        more.setCursor(Qt.CursorShape.PointingHandCursor)
+        menu = QMenu(more)
+        self.original = self.redo = None
+        if on_paste:
+            menu.addAction("Paste into previous app", lambda: on_paste(self.entry["text"]))
+        if differs:
+            self.original = menu.addAction("Show or hide original")
+            self.original.triggered.connect(lambda: self.heard.setVisible(not self.heard.isVisible()))
         if ctl is not None and hasattr(ctl, "reprocess") and raw and not entry.get("command"):
-            from PySide6.QtWidgets import QMenu
-
             from .styles import MODE_CYCLE, mode_name
 
-            self.redo = QPushButton("Redo as")
-            self.redo.setObjectName("icon")
-            self.redo.setToolTip("Redo this dictation in another mode (your current mode stays)")
-            self.redo.setCursor(Qt.CursorShape.PointingHandCursor)
-            menu = QMenu(self.redo)
+            self.redo = menu.addMenu("Redo as")
             for mode in MODE_CYCLE:
-                if mode in ("auto",) or (mode == "custom" and not ctl.cfg.custom_mode_prompt.strip()):
+                if mode == "auto" or (mode == "custom" and not ctl.cfg.custom_mode_prompt.strip()):
                     continue
-                menu.addAction(mode_name(mode), lambda m=mode: self._redo(m))
-            self.redo.setMenu(menu)
-        self.buttons = [b for b in (self.original, self.redo, self.paste if on_paste else None,
-                                    self.copy, self.delete) if b]
-        for b in self.buttons:
-            b.setVisible(False)
-            lay.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
+                self.redo.addAction(mode_name(mode), lambda checked=False, m=mode: self._redo(m))
+        menu.addSeparator()
+        menu.addAction("Delete from history", lambda: on_delete(self))
+        more.setMenu(menu)
+        lay.addWidget(self.copy, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addWidget(more, 0, Qt.AlignmentFlag.AlignTop)
 
     def _redo(self, mode: str) -> None:
         from .styles import mode_name
@@ -347,41 +338,32 @@ class EntryRow(QFrame):
         # Tied to the button: if the row is rebuilt first, the timer goes with it.
         QTimer.singleShot(1200, self.copy, lambda: self.copy.setText("Copy"))
 
-    def enterEvent(self, e):
-        for b in self.buttons:
-            b.setVisible(True)
-        super().enterEvent(e)
-
-    def leaveEvent(self, e):
-        for b in self.buttons:
-            b.setVisible(False)
-        super().leaveEvent(e)
-
 
 class HomePage(QScrollArea):
-    MAX_ROWS = 300
 
     def __init__(self, ctl: Controller):
-        area, lay = _page(self._greeting(), "")
+        area, lay = _page("", "")
         super().__init__()
         self.ctl = ctl
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         inner = area.takeWidget()
         self.setWidget(inner)
-        self._title = inner.findChild(QLabel, "h1")
-        self.hint = Label()
-        self.hint.setObjectName("sub")
-        self.hint.setWordWrap(True)
-        lay.insertWidget(1, self.hint)
+        self.banner = VoiceBanner()
+        self._title = self.banner.title
+        self.hint = self.banner.shortcut
+        lay.insertWidget(0, self.banner)
+        self._limit = 30
+        self._query = ""
+        self._rendered = None
 
         self.stats = QGridLayout()
         self.stats.setSpacing(12)
-        self.s_words = StatCard("words dictated")
-        self.s_wpm = StatCard("words per minute")
-        self.s_saved = StatCard("saved vs typing")
+        self.s_words = StatCard("Words dictated")
+        self.s_wpm = StatCard("Words per minute")
+        self.s_saved = StatCard("Time saved")
         self.s_saved.setToolTip(f"Compared with typing the same words at {TYPING_WPM} wpm")
-        self.s_streak = StatCard("day streak")
+        self.s_streak = StatCard("Day streak")
         self._stat_cols = 0
         self._place_stats(4)
         lay.addLayout(self.stats)
@@ -392,9 +374,9 @@ class HomePage(QScrollArea):
         head.addWidget(h)
         head.addStretch(1)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search")
+        self.search.setPlaceholderText("Search text or app")
         self.search.setClearButtonEnabled(True)
-        self.search.setMinimumWidth(120)
+        self.search.setMinimumWidth(180)
         self.search.setMaximumWidth(240)
         self.search.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         head.addWidget(self.search)
@@ -402,7 +384,7 @@ class HomePage(QScrollArea):
         lay.addLayout(head)
 
         self.list = QVBoxLayout()
-        self.list.setSpacing(0)
+        self.list.setSpacing(7)
         lay.addLayout(self.list)
         lay.addStretch(1)
 
@@ -442,7 +424,8 @@ class HomePage(QScrollArea):
     def refresh(self) -> None:
         self._title.setText(self._greeting())
         labels = " + ".join(hotkey_labels(self.ctl.cfg.hotkey))
-        self.hint.setText(f"Hold {labels} anywhere and start talking. Everything stays on this computer.")
+        self.hint.setText(f"Hold {labels} to dictate")
+        self.banner.update()
         from . import history
 
         path = self.ctl.history_path
@@ -456,22 +439,33 @@ class HomePage(QScrollArea):
         self.s_streak.set(str(streak) if streak else "–")
         self.s_words.setToolTip(f"{_fmt_int(st['week'])} in the last 7 days")
 
-        clear_layout(self.list)
         q = self.search.text().strip().lower()
+        if q != self._query:
+            self._query, self._limit = q, 30
+            self.verticalScrollBar().setValue(0)
+        try:
+            stamp = path.stat()
+            key = (stamp.st_mtime_ns, stamp.st_size, q, self._limit, dt.date.today(), self.ctl.cfg.save_history)
+        except OSError:
+            key = None
+        if key and key == self._rendered:
+            return
+        self._rendered = key
+        clear_layout(self.list)
         if q:
             rows = history.scan(path, lambda r: q in r["text"].lower() or q in r.get("app", "").lower())
         else:
-            rows = history.recent_rows(path, self.MAX_ROWS)[::-1]  # newest first, only the end
+            rows = history.recent_rows(path, self._limit + 1)[::-1]
         if not rows:
-            empty = Label("No matches." if q else
-                           "No dictations yet. Your transcripts will show up here.")
-            empty.setObjectName("muted")
+            empty = Label("No matches. Try another word or app." if q else
+                          "History is off. You can enable it in Settings." if not self.ctl.cfg.save_history else
+                          "Your first dictation will appear here. Try saying “version four point zero point three”.")
+            empty.setObjectName("empty")
             empty.setWordWrap(True)
-            empty.setContentsMargins(4, 16, 4, 16)
             self.list.addWidget(empty)
             return
         last_day = None
-        for r in rows[: self.MAX_ROWS]:
+        for r in rows[:self._limit]:
             day = dt.date.fromtimestamp(r.get("t", 0))
             if day != last_day:
                 d = Label(_day_label(day))
@@ -479,6 +473,15 @@ class HomePage(QScrollArea):
                 self.list.addWidget(d)
                 last_day = day
             self.list.addWidget(EntryRow(r, self._delete, getattr(self.ctl, "paste_text", None), self.ctl))
+
+        if len(rows) > self._limit:
+            more = QPushButton("Show older dictations")
+            more.clicked.connect(self._more)
+            self.list.addWidget(more)
+
+    def _more(self):
+        self._limit += 30
+        self.refresh()
 
     def _delete(self, row: EntryRow) -> None:
         self.ctl.delete_history(row.entry.get("t", 0))
@@ -818,16 +821,7 @@ class SettingsPage(QScrollArea):
         sec = _section(lay, "Microphone")
         self.mic = QComboBox()
         self.mic.setMinimumWidth(280)
-        self.mic.addItem("System default", None)
-        current = cfg.input_device
-        for label, value in mic_options:
-            self.mic.addItem(label, value)
-        if current not in (None, ""):
-            idx = self.mic.findData(current)
-            if idx < 0:
-                self.mic.addItem(f"{current} (not connected)", current)
-                idx = self.mic.count() - 1
-            self.mic.setCurrentIndex(idx)
+        self.set_microphones(mic_options)
         self.mic.currentIndexChanged.connect(
             lambda: self._set("input_device", self.mic.currentData()))
         sec.addWidget(setting_row("Input device", "", self.mic, first=True))
@@ -848,9 +842,8 @@ class SettingsPage(QScrollArea):
         sec.addWidget(self._switch_row("voice_commands", "Voice commands",
                                        "Say “new line”, “new paragraph” or “scratch that”."))
         sec.addWidget(self._switch_row("smart_formatting", "Smart formatting",
-                                       "“john at gmail dot com” → john@gmail.com, “20 dollars” → $20, "
-                                       "“50 percent” → 50%, “330 pm” → 3:30 pm. Say “bullet point” "
-                                       "to start a list item."))
+                                       "“Version four point zero point three” becomes “Version 4.0.3”. "
+                                       "Also formats email addresses, money, times and percentages."))
         sec.addWidget(self._switch_row("append_space", "Add a space after each dictation", ""))
         self.no_field = QComboBox()
         self.no_field.addItem("Show a copy card", "popup")
@@ -938,6 +931,10 @@ class SettingsPage(QScrollArea):
         llm_row.layout().itemAt(0).widget().layout().addWidget(self.llm_row_desc)
         self.llm_row = llm_row
         sec.addWidget(llm_row)
+        if llm.allow_remote:
+            sec.addWidget(self._switch_row("share_remote_context", "Share context with remote AI",
+                                           "Include the app name, dictionary words and names seen on screen.",
+                                           value=llm.share_remote_context))
         # The model: which one, how fast here, and the best one for this computer (ai_choice.py)
         self.model_btn = QPushButton("Switch")
         self.model_btn.clicked.connect(self._ai_setup_clicked)
@@ -1232,6 +1229,22 @@ class SettingsPage(QScrollArea):
         lay.addStretch(1)
         self._add_jump_links(lay)
 
+    def set_microphones(self, options) -> None:
+        from PySide6.QtCore import QSignalBlocker
+
+        with QSignalBlocker(self.mic):
+            self.mic.clear()
+            self.mic.addItem("System default", None)
+            current = self.ctl.cfg.input_device
+            for label, value in options:
+                self.mic.addItem(label, value)
+            if current not in (None, ""):
+                idx = self.mic.findData(current)
+                if idx < 0:
+                    self.mic.addItem(f"{current} (not connected)", current)
+                    idx = self.mic.count() - 1
+                self.mic.setCurrentIndex(idx)
+
     def _refresh_voices(self) -> None:
         """A voice trained on your recordings may have been installed since the window opened."""
         from .speak import all_voices
@@ -1291,16 +1304,46 @@ class SettingsPage(QScrollArea):
         heads.sort(key=lambda h: lay.indexOf(h) if lay.indexOf(h) >= 0 else 999)
         host = QWidget()
         flow = FlowLayout(host, spacing=6)
+        self.find_setting = QLineEdit()
+        self.find_setting.setPlaceholderText("Find a setting, e.g. microphone or shortcut")
+        self.find_setting.setClearButtonEnabled(True)
+        self._sections = []
         for h in heads:
+            index = lay.indexOf(h)
+            if index < 0:
+                continue
+            group = lay.itemAt(index + 1).widget()
+            if not group:
+                continue
             b = QPushButton(h.text())
             b.setObjectName("jump")
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, w=h: self._scroll_to(w))
             flow.addWidget(b)
-        lay.insertWidget(2, host)
+            self._sections.append((h, group, b))
+        self.no_settings = Label("No matching settings")
+        self.no_settings.setObjectName("muted")
+        self.no_settings.hide()
+        lay.insertWidget(2, self.find_setting)
+        lay.insertWidget(3, host)
+        lay.insertWidget(4, self.no_settings)
+        self.find_setting.textChanged.connect(self._filter_settings)
+
+    def _filter_settings(self, query: str):
+        words = query.lower().split()
+        any_match = False
+        for title, group, button in self._sections:
+            text = " ".join([title.text()] + [lab.text() for lab in group.findChildren(QLabel)]).lower()
+            match = all(word in text for word in words)
+            for w in (title, group, button):
+                w.setVisible(match)
+            any_match |= match
+        self.no_settings.setVisible(not any_match)
+        self.verticalScrollBar().setValue(0)
 
     def show_section(self, title: str) -> None:
         """Scroll to a section ("Updates", "Speech model"...), once the page is laid out."""
+        self.find_setting.clear()
         heads = [h for h in self.widget().findChildren(QLabel, "h2") if h.text() == title]
         if heads:
             QTimer.singleShot(120, lambda: self._scroll_to(heads[0]))
@@ -1365,6 +1408,7 @@ class SettingsPage(QScrollArea):
     # -- helpers ---------------------------------------------------------
     def _switch_row(self, key: str, title: str, desc: str, first: bool = False, value=None) -> QFrame:
         sw = Switch(bool(getattr(self.ctl.cfg, key)) if value is None else value)
+        sw.setAccessibleName(title)
         sw.toggled.connect(lambda on, k=key: self._set(k, on))
         return setting_row(title, desc, sw, first=first)
 
@@ -1506,15 +1550,21 @@ class SettingsPage(QScrollArea):
             return
         self.refresh()
 
-    def refresh(self) -> None:
-        if hasattr(self.ctl, "voice_storage"):
-            v = self.ctl.voice_storage()
+    def show_storage(self, v) -> None:
+        if v is None:
+            self.samples_info.setText("Checking voice storage…")
+            self.samples_delete.setEnabled(False)
+        else:
             parts = [f"{v['clips']} recordings ({v['seconds'] / 60:.0f} min)"]
             parts.append(f"{v['models']} tuned speech model{'s' if v['models'] != 1 else ''}")
             parts.append(f"{v['voices']} voice{'s' if v['voices'] != 1 else ''}")
             self.samples_info.setText("On this computer: " + " · ".join(parts)
                                       + f" · {v['bytes'] / 1e6:.0f} MB in total.")
             self.samples_delete.setEnabled(bool(v["clips"] or v["models"] or v["voices"]))
+
+    def refresh(self) -> None:
+        if hasattr(self.ctl, "voice_storage"):
+            self.show_storage(self.ctl.voice_storage())
             reason = self.ctl.managed_reason()
             self.managed_note.setText(
                 f"This looks like a work computer ({reason}). Recordings could contain "
@@ -1638,7 +1688,7 @@ class MainWindow(QWidget):
         self.setObjectName("root")
         self.setWindowTitle("Murmr")
         self.setWindowIcon(app_icon())
-        self.resize(980, 680)
+        self.resize(1040, 740)
         self.setMinimumSize(520, 420)
 
         root = QHBoxLayout(self)
@@ -1778,7 +1828,8 @@ class MainWindow(QWidget):
         pal = theme.current()
         self.setStyleSheet(theme.stylesheet(pal))
         for b in self.nav.buttons():
-            b.setIcon(nav_icon(b.property("kind"), pal.muted, pal.text))
+            b.setIcon(nav_icon(b.property("kind"), "#b6c6dc", "#80f3d6"))
+            b.setAccessibleName((b.property("label") or b.text()).strip())
         if hasattr(self, "side_status"):
             self.refresh_status()
 
@@ -1803,10 +1854,9 @@ class MainWindow(QWidget):
         inner.layout().activate()
 
     def refresh_status(self) -> None:
-        pal = theme.current()
         status = self.ctl.status_text()
         ok = status.startswith("Ready")
-        color = pal.success if ok else (pal.danger if "fail" in status.lower() else pal.faint)
+        color = "#65ebc5" if ok else ("#ff93a8" if "fail" in status.lower() else "#a9bed4")
         self.side_status.setText(f'<span style="color:{color}">●</span>&nbsp; {status}')
 
     def refresh(self) -> None:

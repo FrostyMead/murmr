@@ -33,7 +33,12 @@ _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="a11y")
 def _call(fn, *args, timeout: float = 5.0):
     if threading.current_thread().name.startswith("a11y"):
         return fn(*args)
-    return _executor.submit(fn, *args).result(timeout=timeout)
+    future = _executor.submit(fn, *args)
+    try:
+        return future.result(timeout=timeout)
+    except TimeoutError:
+        future.cancel()  # discard stale work queued behind a slow accessibility provider
+        raise
 
 
 @dataclass
@@ -58,7 +63,8 @@ class Focus:
         if not self.readable:
             return None
         try:
-            text = _call(self._read)
+            # Learning from edits is optional. Don't hold up a paste for a slow UIA provider.
+            text = _call(self._read, timeout=.3 if sys.platform == "win32" else 5.)
         except Exception as exc:  # noqa: BLE001 - element went away
             log.debug("read_text failed: %s", exc)
             return None
@@ -439,6 +445,7 @@ def screen_text(focus: Focus, budget_s: float = 0.4, max_chars: int = 30_000) ->
 
 
 def _win_screen_text(budget_s: float, max_chars: int) -> str:
+    from collections import deque
     import ctypes
     import time
 
@@ -450,16 +457,16 @@ def _win_screen_text(budget_s: float, max_chars: int) -> str:
     walker = uia.ContentViewWalker
     out: list[str] = []
     size = 0
-    queue = [uia.ElementFromHandle(hwnd)]
+    queue = deque([uia.ElementFromHandle(hwnd)])
     while queue and time.monotonic() < deadline and size < max_chars:
-        el = queue.pop(0)
+        el = queue.popleft()
         try:
             name = el.CurrentName
             if name and len(name) < 2000:
                 out.append(name)
                 size += len(name)
             child = walker.GetFirstChildElement(el)
-            while child is not None and len(queue) < 4000:
+            while child is not None and len(queue) < 4000 and time.monotonic() < deadline:
                 queue.append(child)
                 child = walker.GetNextSiblingElement(child)
         except Exception:  # noqa: BLE001 - elements vanish while we walk

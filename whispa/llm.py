@@ -454,6 +454,9 @@ class Polisher:
         log.info("LLM polish %.0f ms", (time.perf_counter() - t0) * 1000)
         return out
 
+    def _include_context(self) -> bool:
+        return self.is_apple or is_local_url(self.cfg.base_url) or self.cfg.share_remote_context is True
+
     def _messages(self, text: str, app: str, terms: list[str], mode: str = "",
                   custom: bool = False) -> list[dict]:
         system = self.cfg.prompt or SYSTEM_PROMPT
@@ -466,9 +469,9 @@ class Polisher:
             system += ("\n\nFor this dictation, also do this (it overrides the rules above where "
                        "they differ):\n" + mode)
         extra = []
-        if app:
+        if app and self._include_context():
             extra.append(f"The user is typing into: {app}.")
-        if terms:
+        if terms and self._include_context():
             extra.append("User vocabulary: " + ", ".join(terms[:200]) + ". If a word or phrase in "
                          "the transcript sounds like one of these, write the vocabulary term instead.")
         if extra:
@@ -503,7 +506,7 @@ class Polisher:
         """Apply a spoken instruction to the selected text, or write new text if nothing is
         selected. Returns the text to insert (may raise on errors / timeouts)."""
         system = COMMAND_EDIT_PROMPT if selection else COMMAND_WRITE_PROMPT
-        if app:
+        if app and self._include_context():
             system += f"\n\nThe user is working in: {app}."
         user = (f"<instruction>{instruction}</instruction>\n<selected_text>\n{selection}\n</selected_text>"
                 if selection else f"<instruction>{instruction}</instruction>")

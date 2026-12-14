@@ -123,6 +123,9 @@ def test_sync_dictionary_and_models(pair):
     assert "Kubernetes" not in mac.dictionary.snapshot()[0]
     assert not (mac.folders["models"] / "tuned-2026-11-12").exists()
     assert (pc.folders["models"] / "tuned-2026-11-12").exists()
+    for source, target in ((mac, pc), (pc, mac), (mac, pc)):
+        assert source.sync_with(target.id).ok
+        assert not got.exists()
 
 
 def test_voices_only_go_where_accepted(pair):
@@ -133,6 +136,25 @@ def test_voices_only_go_where_accepted(pair):
     (v / "voice.onnx").write_bytes(b"x")
     assert mac.sync_with(pc.id).ok
     assert not (mac.folders["voices"] / "me").exists()  # mac accepts models only
+
+
+def test_deleted_voice_stays_deleted_after_toggling_sync(pair):
+    pc, mac = pair
+    _pair(pc, mac)
+    pc.accepts = mac.accepts = lambda: ["models", "voices"]
+    original = pc.folders["voices"] / "me"
+    original.mkdir(parents=True)
+    (original / "voice.onnx").write_bytes(b"test")
+    assert mac.sync_with(pc.id).ok
+    copy = mac.folders["voices"] / "me"
+    (copy / "voice.onnx").unlink()
+    copy.rmdir()
+    mac.accepts = lambda: ["models"]
+    assert pc.sync_with(mac.id).ok
+    mac.accepts = pc.accepts
+    assert mac.sync_with(pc.id).ok
+    assert pc.sync_with(mac.id).ok
+    assert not copy.exists() and (original / "voice.onnx").exists()
 
 
 def test_unpaired_computer_gets_nothing(pair):

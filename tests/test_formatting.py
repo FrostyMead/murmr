@@ -49,3 +49,31 @@ def test_bullet_points():
 def test_smart_is_optional():
     assert process("It costs 20 dollars.") == "It costs 20 dollars."
     assert process("It costs 20 dollars.", smart=True) == "It costs $20."
+
+
+@pytest.mark.parametrize("spoken, written", [
+    ("Try version four point zero point three.", "Try version 4.0.3."),
+    ("Version four dot oh dot three", "Version 4.0.3"),
+    ("update to version 4 point O point 3!", "update to version 4.0.3!"),
+    ("v four dot twelve dot twenty-one", "v4.12.21"),
+    ("Roll back 4.0 point three to 3.11.0.", "Roll back 4.0.3 to 3.11.0."),
+    ("version four dot zero", "version 4.0"),
+    ("four point zero point three", "4.0.3"),
+    ("Version 4.0.3-beta", "Version 4.0.3-beta"),
+    ("Try version 4. 0. 3 today", "Try version 4.0.3 today"),
+    ("Version 4. 3 people tested it.", "Version 4. 3 people tested it."),
+    ("It takes one point five hours.", "It takes one point five hours."),
+    ("Version four. Three people tested it.", "Version four. Three people tested it."),
+])
+def test_version_numbers(spoken, written):
+    assert process(spoken, smart=True) == written
+    assert smart_format(written) == written
+    assert process(spoken, smart=False) == spoken
+
+
+def test_ai_cannot_rewrite_a_version():
+    from whispa.formatting import preserve_versions
+
+    assert preserve_versions("version 4.0.3", "Version four point zero point three.") == "Version 4.0.3."
+    assert preserve_versions("version 4.0.3", "Version 4.3.") == "version 4.0.3"
+    assert preserve_versions("Try v4.0.3", "Try v4.03") == "Try v4.0.3"

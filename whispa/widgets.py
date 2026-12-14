@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import (QEvent, QObject, QTimer, Property, QEasingCurve, QPointF, QPropertyAnimation,
                             QRectF, QSize, Qt, Signal)
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSlider, QAbstractSpinBox, QApplication,
                                QBoxLayout, QAbstractButton, QComboBox, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QScrollBar, QSizePolicy, QVBoxLayout, QWidget)
@@ -345,21 +345,75 @@ class HotkeyField(QWidget):
         self._sync_off()
 
 
+class VoiceBanner(QFrame):
+    """A scalable version of the dock's waveform, with space reserved for the shortcut."""
+
+    def __init__(self):
+        super().__init__()
+        box = QVBoxLayout(self)
+        box.setContentsMargins(24, 20, 24, 20)
+        box.setSpacing(5)
+        self.title = Label()
+        self.title.setObjectName("heroTitle")
+        self.shortcut = Label()
+        self.shortcut.setObjectName("heroKey")
+        self.shortcut.setWordWrap(True)
+        self.description = Label("Release to insert your words.")
+        self.description.setObjectName("heroSubtitle")
+        for lab in (self.title, self.shortcut, self.description):
+            lab.setTextFormat(Qt.TextFormat.PlainText)
+            box.addWidget(lab)
+
+    def paintEvent(self, event):
+        import math
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect())
+        gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        for pos, color in [(0, "#142638"), (.5, "#173b49"), (1, "#263563")]:
+            gradient.setColorAt(pos, QColor(color))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(gradient)
+        p.drawRoundedRect(rect, 17, 17)
+        left = max(rect.width() * .45, self.title.sizeHint().width() + 52,
+                   self.shortcut.fontMetrics().horizontalAdvance(self.shortcut.text()) + 54,
+                   self.description.sizeHint().width() + 48)
+        room = rect.width() - left - 22
+        if room < 76:
+            return
+        ink = QLinearGradient(left, 0, left + room, 0)
+        for x, color in [(0, "#38ccaf"), (.35, "#78f6db"), (.65, "#96d9ff"), (1, "#ac9bff")]:
+            ink.setColorAt(x, QColor(color))
+        p.setBrush(ink)
+        count = int(room / 6)
+        for i in range(count):
+            t = i / (count - 1)
+            height = 3 + 79 * math.sin(t * math.pi) ** 1.3 * (
+                .2 + .8 * math.sin(3.1 * math.pi * t - .55) ** 2) * (.8 + .2 * math.cos(45 * t))
+            x = left + room * t
+            y = rect.center().y() - height / 2
+            p.setOpacity(.12)
+            p.drawRoundedRect(QRectF(x - 2, y - 6, 7, height + 12), 3.5, 3.5)
+            p.setOpacity(.95)
+            p.drawRoundedRect(QRectF(x, y, 3, height), 1.5, 1.5)
+
+
 class StatCard(QFrame):
     def __init__(self, label: str):
         super().__init__()
-        self.setObjectName("card")
+        self.setObjectName("metric")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMinimumWidth(0)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 14, 18, 14)
-        lay.setSpacing(2)
+        lay.setContentsMargins(15, 12, 15, 13)
+        lay.setSpacing(3)
         self.value = QLabel("–")
         self.value.setObjectName("statValue")
         cap = QLabel(label)
         cap.setObjectName("statLabel")
-        lay.addWidget(self.value)
         lay.addWidget(cap)
+        lay.addWidget(self.value)
 
     def set(self, value: str) -> None:
         self.value.setText(value)

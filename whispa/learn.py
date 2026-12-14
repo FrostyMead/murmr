@@ -429,7 +429,9 @@ class TrainingStore:
         self.root = root
         self.max_bytes = max_mb * 1_000_000
         self.manifest = root / "manifest.jsonl"
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._dir_stamp = None
+        self._wav_bytes = 0
         self._raw: dict[str, str] = {}
         self._corrected: set[str] = set()
         self._read: dict[str, tuple[str, float]] = {}  # id -> (prompt, seconds)
@@ -494,6 +496,8 @@ class TrainingStore:
             self._raw.clear()
             self._corrected.clear()
             self._read.clear()
+            self._dir_stamp = None
+            self._wav_bytes = 0
 
     def _new_id(self) -> str:
         sample_id = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
@@ -513,10 +517,19 @@ class TrainingStore:
     def _write(self, audio: np.ndarray, sr: int, row: dict, keep_hq: bool = False) -> str:
         """Save a clip. The main file is 16 kHz (what the speech model trains on); with
         ``keep_hq`` and a better source, a 24 kHz copy is kept too (for a voice like yours)."""
+        with self._lock:
+            return self._write_clip(audio, sr, row, keep_hq)
+
+    def _write_clip(self, audio, sr, row, keep_hq):
         from .audio import TARGET_SR, VOICE_SR, quality, resample
 
         self.root.mkdir(parents=True, exist_ok=True)
-        self._enforce_cap()
+        size = 44 + 2 * round(len(audio) * TARGET_SR / sr)
+        if keep_hq and sr >= VOICE_SR:
+            size += 44 + 2 * round(len(audio) * VOICE_SR / sr)
+        if size > self.max_bytes:
+            raise OSError("Recording exceeds the voice sample storage limit")
+        self._enforce_cap(size)
         sample_id = self._new_id()
         self._save_wav(self.root / f"{sample_id}.wav", resample(audio, sr, TARGET_SR), TARGET_SR)
         extra = {}
@@ -525,6 +538,8 @@ class TrainingStore:
             extra = {"hq": f"{sample_id}{HQ_SUFFIX}", "source_sr": sr, **quality(audio, sr)}
         self._append({"id": sample_id, "audio": f"{sample_id}.wav",
                       "duration": round(len(audio) / sr, 2), **row, **extra})
+        self._wav_bytes += size
+        self._dir_stamp = self.root.stat().st_mtime_ns
         return sample_id
 
     def add(self, audio: np.ndarray, sr: int, asr_text: str) -> str | None:
@@ -549,12 +564,14 @@ class TrainingStore:
 
     def remove(self, sample_id: str) -> None:
         """Drop one clip (e.g. you re-recorded that sentence)."""
-        (self.root / f"{sample_id}.wav").unlink(missing_ok=True)
-        (self.root / f"{sample_id}{HQ_SUFFIX}").unlink(missing_ok=True)
-        self._read.pop(sample_id, None)
-        self._corrected.discard(sample_id)
-        self._raw.pop(sample_id, None)
-        self._append({"id": sample_id, "status": "deleted"})
+        with self._lock:
+            self._dir_stamp = None
+            (self.root / f"{sample_id}.wav").unlink(missing_ok=True)
+            (self.root / f"{sample_id}{HQ_SUFFIX}").unlink(missing_ok=True)
+            self._read.pop(sample_id, None)
+            self._corrected.discard(sample_id)
+            self._raw.pop(sample_id, None)
+            self._append({"id": sample_id, "status": "deleted"})
 
     def record_review(self, sample_id: str, inserted: str, final: str) -> str:
         """You had a chance to fix the text (``inserted`` became ``final``): label the audio
@@ -571,13 +588,17 @@ class TrainingStore:
             self._append({"id": sample_id, "status": status})
         return status
 
-    def _enforce_cap(self) -> None:
+    def _enforce_cap(self, incoming: int = 0) -> None:
         """Over the limit: delete the oldest clips, read and corrected ones last."""
-        wavs = sorted(self._clips())  # ids are timestamps: oldest first
-        total = sum(p.stat().st_size for p in self.root.glob("*.wav"))
-        if total <= self.max_bytes:
+        stamp = self.root.stat().st_mtime_ns
+        if self._dir_stamp != stamp:
+            self._wav_bytes = self._size()
+            self._dir_stamp = stamp
+        if self._wav_bytes + incoming <= self.max_bytes:
             return
-        target = self.max_bytes * 0.9
+        wavs = sorted(self._clips())  # ids are timestamps: oldest first
+        total = self._wav_bytes
+        target = max(0, min(self.max_bytes * 0.9, self.max_bytes - incoming))
         keep = self._corrected | set(self._read)
         order = [p for p in wavs if p.stem not in keep] + [p for p in wavs if p.stem in keep]
         for p in order:
@@ -589,6 +610,11 @@ class TrainingStore:
             if hq.exists():
                 total -= hq.stat().st_size
                 hq.unlink(missing_ok=True)
+            self._raw.pop(p.stem, None)
+            self._corrected.discard(p.stem)
+            self._read.pop(p.stem, None)
+            self._append({"id": p.stem, "status": "deleted"})
+        self._wav_bytes = total
 
     def _append(self, row: dict) -> None:
         with self._lock, self.manifest.open("a", encoding="utf-8") as f:

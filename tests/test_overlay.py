@@ -166,3 +166,40 @@ def test_dictation_keeps_priority_over_read_aloud(app):
     assert ov.state == "listening"  # never replaces dictation
     ov.set_speaking(False)
     assert ov.state == "listening"
+
+
+def test_dock_recovers_missed_hover_and_drag_release(app, monkeypatch):
+    ov = Overlay(lambda: .1, "hint")
+    ov._hover = True
+    ov._hover_until = 0
+    ov._tick()
+    assert not ov._hover
+    ov._dragging = True
+    ov._press_global = QPoint(100, 100)
+    monkeypatch.setattr(QGuiApplication, "mouseButtons", lambda: Qt.MouseButton.NoButton)
+    ov._tick()
+    assert not ov._dragging and ov._press_global is None
+    ov.close()
+
+
+def test_dock_signal_decay_and_zero_idle_redraw(app):
+    ov = Overlay(lambda: .12, "hint")
+    ov.set_state("listening")
+    for _ in range(30):
+        ov._last_tick -= .03
+        ov._sample_at -= .03
+        ov._tick()
+    assert max(ov._bars) > .3
+    ov.level_fn = lambda: 0
+    for _ in range(50):
+        ov._last_tick -= .03
+        ov._sample_at -= .03
+        ov._tick()
+    assert max(ov._bars) < .01
+    ov.set_state("idle")
+    for _ in range(30):
+        ov._last_tick -= .03
+        ov._tick()
+    assert not ov._timer.isActive()
+    assert ov._pill_rect().height() == 8
+    ov.close()

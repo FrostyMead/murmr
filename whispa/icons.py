@@ -29,13 +29,13 @@ def app_pixmap(size: int = 256) -> QPixmap:
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     s = float(size)
     grad = QLinearGradient(0, 0, 0, s)
-    grad.setColorAt(0, QColor(44, 44, 50))
-    grad.setColorAt(1, QColor(10, 10, 12))
+    grad.setColorAt(0, QColor("#49efc7"))
+    grad.setColorAt(1, QColor("#87acff"))
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(grad)
     m = s * 0.04
     p.drawRoundedRect(QRectF(m, m, s - 2 * m, s - 2 * m), s * 0.23, s * 0.23)
-    _draw_bars(p, QRectF(s * 0.27, s * 0.28, s * 0.46, s * 0.44), QColor(255, 255, 255))
+    _draw_bars(p, QRectF(s * 0.24, s * 0.25, s * 0.52, s * 0.50), QColor("#102036"))
     p.end()
     return pm
 

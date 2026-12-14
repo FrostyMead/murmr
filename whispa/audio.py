@@ -145,10 +145,15 @@ class Recorder:
             log.warning("Microphone %r not found; using the system default", self.device)
         # Chosen mic, then the system default, then anything that looks like a mic
         # (handles unplugged headsets and broken virtual default devices).
-        candidates: list[int | None] = [chosen] + ([None] if chosen is not None else [])
-        candidates += [i for i in fallback_input_devices() if i != chosen]
+        def candidates():
+            yield chosen
+            if chosen is not None:
+                yield None
+            # Windows can expose dozens of endpoints. Don't enumerate the fallback
+            # devices on every key-down when the selected microphone opens normally.
+            yield from (i for i in fallback_input_devices() if i != chosen)
         first_exc: Exception | None = None
-        for i, dev in enumerate(candidates):
+        for i, dev in enumerate(candidates()):
             try:
                 self._open_device(dev)
             except Exception as exc:  # noqa: BLE001 - PortAudio raises many types

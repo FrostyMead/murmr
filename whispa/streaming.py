@@ -68,8 +68,14 @@ class LiveSession:
 
     def finish(self, audio: np.ndarray, sr: int) -> str:
         """The whole transcript: the pieces done while recording, then the rest."""
-        texts = [f.result() for f in self.parts]
+        from .asr import join_pieces
+
+        try:
+            texts = [f.result() for f in self.parts]
+        except Exception:
+            log.exception("Live chunk failed, retrying the complete recording")
+            return self._transcribe(audio, sr)
         rest = audio[self.cut:]
         if len(rest) >= 0.25 * sr or not texts:
             texts.append(self._transcribe(rest, sr))
-        return " ".join(t.strip() for t in texts if t and t.strip())
+        return join_pieces([t.strip() for t in texts if t and t.strip()])

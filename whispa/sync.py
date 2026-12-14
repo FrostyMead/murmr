@@ -441,8 +441,10 @@ class SyncService:
     def _save_base(self, peer_id: str, state: dict, files: dict) -> None:
         p = self._base_path(peer_id)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps({"state": state, "files": files}, ensure_ascii=False),
-                     encoding="utf-8")
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"state": state, "files": files}, ensure_ascii=False),
+                       encoding="utf-8")
+        tmp.replace(p)
 
     def forget(self, peer_id: str) -> None:
         self.peers.pop(peer_id, None)
@@ -880,9 +882,15 @@ class SyncService:
                         send_folder(ch, self.folders[kind] / name)
                         ch.expect("ok")
                         sent.append((kind, name))
-                now_mine = set(folder_manifest(self.folders[kind]))
+                # Remember a shared folder while either side has it. Otherwise the
+                # second sync after a local deletion treats it as a new download.
+                # An opt-out hides a manifest and cannot confirm a deletion.
+                if kind not in self.accepts() or kind not in (remote.get("accepts") or []):
+                    both[kind] = sorted(gone)
+                    continue
+                now_mine = set(mine) | {n for k, n in got if k == kind}
                 now_theirs = set(theirs) | {n for k, n in sent if k == kind}
-                both[kind] = sorted(now_mine & now_theirs)
+                both[kind] = sorted((now_mine & now_theirs) | (gone & (now_mine | now_theirs)))
 
             ch.send({"t": "merged", "data": merged, "files": both, "name": self.name()})
             ch.expect("ok")

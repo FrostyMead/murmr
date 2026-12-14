@@ -23,6 +23,7 @@ from . import config as config_mod
 from .asr import Transcriber
 from .audio import make_recorder
 from .card import CopyCard
+from .dictation import format_dictation, wait_for_speech
 from .learn import CorrectionWatcher, Dictionary, TrainingStore
 from .llm import Polisher
 from .hotkey import Hotkey, HotkeyService, PTTStateMachine
@@ -63,6 +64,9 @@ class Bridge(QObject):
     meeting_changed = Signal(str)  # meeting id (saved, summary progress or done)
     ai_setup = Signal(str, float)  # message, fraction (-1: unknown); "done:" / "error:" prefixes
     tuning_changed = Signal(str)  # job kind
+    status = Signal(str)
+    storage_ready = Signal(object)
+    microphones_ready = Signal(object)
     notice = Signal(str, bool)  # message, is_error
     mic_opened = Signal(int)  # recording id: the microphone is open (audio thread)
     mic_failed = Signal(int, str)  # recording id, why
@@ -110,7 +114,7 @@ class MurmrApp:
         self._job_seq = 0  # every dictation sent for transcription gets the next number
         self._cancelled_upto = 0  # ...and Esc cancels the ones not delivered yet
         self.live: LiveSession | None = None  # transcribes long dictations while you talk
-        self._context_names: list[str] = []  # names seen on screen when the dictation started
+        self._context_names: list[str] = []
         self._speaker = None
         self._focus = focus.Focus()
         self._before: str | None = None
@@ -200,6 +204,7 @@ class MurmrApp:
         b.meeting_changed.connect(self._on_meeting_changed)
         b.ai_setup.connect(self._on_ai_setup)
         b.tuning_changed.connect(self._on_tuning_changed)
+        b.status.connect(self._status)
         b.notice.connect(lambda msg, err: self.overlay.flash(msg, error=err, seconds=3))
         b.llm_status.connect(lambda: self.window is not None and self.window.settings.show_llm_status())
         b.sync_event.connect(self._on_sync_event)
@@ -234,11 +239,22 @@ class MurmrApp:
         self.max_timer = QTimer()
         self.max_timer.setInterval(250)
         self.max_timer.timeout.connect(self._check_max_duration)
+        if sys.platform == "win32":
+            from .hotkey import reconcile_windows_keys
+
+            self.key_check = QTimer()
+            self.key_check.setInterval(250)
+            self.key_check.timeout.connect(lambda: reconcile_windows_keys(self.sm))
+            self.key_check.start()
         self._tuning: dict = {}  # kind -> tuning.Job (training in WSL)
         self.tune_timer = QTimer()  # overnight training check
         self.tune_timer.setInterval(10 * 60 * 1000)
         self.tune_timer.timeout.connect(self._maybe_auto_tune)
         self.tune_timer.start()
+        from .meeting_tasks import MeetingArchive
+
+        self._archive = MeetingArchive(self.meeting_store())
+        self._archive.store.recover()
         self._meeting = None  # the running MeetingSession (notes or captions-only)
         self._summary_state: dict[str, str] = {}
         self._captions = None
@@ -373,7 +389,7 @@ class MurmrApp:
         except Exception:  # noqa: BLE001 - not running: nothing to unload
             pass
         if self.transcriber.backend != "CPU":
-            self._status("Training on your voice · dictation on the CPU meanwhile")
+            self.bridge.status.emit("Training on your voice · dictation on the CPU meanwhile")
             threading.Thread(target=self.transcriber.switch_device, args=("cpu",),
                              name="asr-to-cpu", daemon=True).start()
 
@@ -660,7 +676,10 @@ class MurmrApp:
             log.warning("LLM warm-up failed: %s", exc)
 
     def _on_model_ready(self, backend: str) -> None:
-        self._status(f"Ready · Parakeet on {backend}")
+        from .asr import is_whisper
+
+        engine = "Whisper" if is_whisper(self.transcriber.model_name) else "Parakeet"
+        self._status(f"Ready · {engine} on {backend}")
         self.tray.showMessage("Murmr is ready",
                               f"Hold {self.hotkey.label()} and speak. Running locally on {backend}.",
                               tray_icon(), 4000)
@@ -693,9 +712,11 @@ class MurmrApp:
             self._on_mic_wedged()
             return
         self.mode = mode
+        self.overlay.dismiss_message()
         self.recording = True
         self._rec_id += 1
         self._rec_target = None
+        self._screen_names = []
         self.live = None
         rec_id = self._rec_id
 
@@ -703,6 +724,7 @@ class MurmrApp:
             try:
                 self.recorder.start()
             except Exception as exc:  # noqa: BLE001
+                self._mic_open_id = rec_id  # finished with an error, not a hung driver
                 self.bridge.mic_failed.emit(rec_id, str(exc))
             else:
                 self._mic_open_id = rec_id
@@ -714,7 +736,7 @@ class MurmrApp:
     def _check_mic_opened(self, rec_id: int) -> None:
         """A mic that takes this long to open is stuck in the audio driver."""
         if rec_id == self._rec_id and getattr(self, "_mic_open_id", 0) < rec_id and \
-                self.recording and not getattr(self.recorder, "wedged", False):
+                not getattr(self.recorder, "wedged", False):
             log.warning("The microphone didn't open within %.0f s", MIC_OPEN_TIMEOUT_S)
             self.recorder.wedged = True
             self._on_mic_wedged()
@@ -729,8 +751,8 @@ class MurmrApp:
             self.sm.reset()
         if not mic_restart_allowed():
             self.sounds.play("error")
-            self.overlay.flash("Your Mac's audio isn't responding. Reconnect the microphone or "
-                               "restart the Mac", error=True, seconds=8)
+            self.overlay.set_state("idle")
+            self.overlay.flash("Audio isn't responding. Reconnect the microphone.", error=True, seconds=8)
             self.tray.showMessage("Microphone not responding",
                                   "The audio system stopped responding twice in a row. Reconnect "
                                   "the microphone (or headphones), or restart the computer.",
@@ -757,12 +779,14 @@ class MurmrApp:
 
     def _on_mic_failed(self, rec_id: int, err: str) -> None:
         log.error("Mic start failed: %s", err)
-        if rec_id == self._rec_id and self.recording:
+        if rec_id != self._rec_id:
+            return
+        if self.recording:
             self.recording = False
             self.sm.reset()
         self.sounds.play("error")
         self.overlay.flash(self._mic_problem(), error=True, seconds=4)
-        self.overlay.set_state("transcribing" if self.pending else "idle")
+        self._restore_dock()
 
     def _on_mic_opened(self, rec_id: int) -> None:
         """The mic is open: now say so (the pill and the sound), so nothing you say is lost."""
@@ -785,9 +809,9 @@ class MurmrApp:
         if mode == "dictate":
             self.live = LiveSession(self.transcriber.transcribe) if self.transcriber.ready.is_set() else None
             self.live_timer.start()
-            self._context_names = []
             if self.cfg.screen_context:
-                threading.Thread(target=self._grab_screen_names, name="screen-names", daemon=True).start()
+                threading.Thread(target=self._grab_screen_names, args=(self._screen_names,),
+                                 name="screen-names", daemon=True).start()
         self.overlay.set_mode(mode)
         self.overlay.set_state("listening")
         self.tray.setIcon(tray_icon(True))
@@ -886,24 +910,16 @@ class MurmrApp:
 
     def reprocess(self, raw: str, mode: str) -> str:
         """A past dictation, redone in another mode (History). Doesn't change your mode."""
-        terms, corrections = self.dictionary.snapshot()
-        replacements = {**corrections, **self.cfg.replacements}
-        text = textproc.process(raw, fillers=self.cfg.remove_fillers, commands=self.cfg.voice_commands,
-                                replacements=replacements, terms=terms, smart=self.cfg.smart_formatting)
-        if mode != "exact":
-            polished = self.polisher.polish(text, terms=terms,
-                                            mode_prompt=styles.prompt_for(mode, self.cfg.custom_mode_prompt),
-                                            allow_drop=mode == "notes")
-            if self.polisher.last_issue == "unavailable":
-                raise RuntimeError(f"{styles.mode_name(mode)} needs the local AI")
-            text = textproc.apply_replacements(polished, replacements)
-        return styles.apply(text, mode, keep=set(terms)).strip()
+        return format_dictation(raw, mode, self.cfg, self.dictionary, self.polisher, history=True)
 
     def add_selection_to_dictionary(self) -> None:
         """Tray: the word or short phrase selected in the app you were in becomes one of
         your words (spelled exactly like that from now on)."""
         def work():
             f = focus.inspect()
+            if f.is_password:
+                self.bridge.notice.emit("Select text outside a password field", True)
+                return
             text = f.read_selection()
             if text is None and not f.is_terminal:
                 text = self.injector.copy_selection()
@@ -988,7 +1004,7 @@ class MurmrApp:
             return
         self._job_seq += 1
         details = {"job": self._job_seq, "mode": self.mode, "live": self.live,
-                   "target": getattr(self, "_rec_target", None)}
+                   "target": getattr(self, "_rec_target", None), "names": self._screen_names}
         self.live = None
         self.pending += 1  # counted now, so Esc right after letting go can cancel it
         self.overlay.set_state("transcribing")
@@ -996,16 +1012,20 @@ class MurmrApp:
 
     def _on_recorded(self, audio, sr: int, details: dict) -> None:
         if self._cancelled(details["job"]) or len(audio) < sr * self.cfg.min_duration_ms / 1000:
-            self.pending -= 1
-            if not self.recording:
-                self.overlay.set_state("transcribing" if self.pending else "idle")
+            self._on_discarded()
             return
         self.sounds.play("stop")
         if details["mode"] == "command":
-            self.worker.submit(self._process_command, audio, sr, details["job"])
+            task = self.worker.submit(self._process_command, audio, sr, details["job"])
         else:
-            self.worker.submit(self._process, audio, sr, details["live"], details["target"],
-                               details["job"])
+            task = self.worker.submit(self._process, audio, sr, details["live"], details["target"],
+                                      details["job"], details["names"])
+        task.add_done_callback(self._worker_finished)
+
+    def _worker_finished(self, task):
+        if not task.cancelled() and task.exception() is not None:
+            log.error("Dictation worker stopped unexpectedly", exc_info=task.exception())
+            self.bridge.failed.emit("Dictation interrupted. Try again.")
 
     def _cancelled(self, job: int | None) -> bool:
         return job is not None and job <= self._cancelled_upto
@@ -1024,17 +1044,21 @@ class MurmrApp:
 
     def _on_discarded(self) -> None:
         self.pending -= 1
-        if not self.pending:
+        self._restore_dock()
+
+    def _restore_dock(self):
+        if not self.pending and not self.recording:
             self.overlay.set_mode("dictate")
         if not self.recording:
-            self.overlay.set_state("transcribing" if self.pending else "idle")
+            busy = self.pending and self._cancelled_upto < self._job_seq
+            self.overlay.set_state("transcribing" if busy else "idle")
 
     def _on_cancel(self, silent: bool) -> None:
         if not self.recording:
             return
         self._end_recording()
         self.live = None
-        self.overlay.set_state("transcribing" if self.pending else "idle")
+        self._restore_dock()
         if not silent:
             self.sounds.play("cancel")
 
@@ -1050,29 +1074,30 @@ class MurmrApp:
                 log.exception("Live transcription failed; transcribing at the end instead")
                 self.live = None
 
-    def _grab_screen_names(self) -> None:
+    def _grab_screen_names(self, names: list[str]) -> None:
         """Names in the window you're dictating into, so they come out spelled right."""
         try:
             t0 = time.perf_counter()
             text = focus.screen_text(focus.inspect())
-            self._context_names = textproc.candidate_names(text)
-            log.debug("Screen names (%.0f ms): %s", (time.perf_counter() - t0) * 1000,
-                      ", ".join(self._context_names[:20]))
+            names.extend(textproc.candidate_names(text))
+            log.debug("Screen names (%.0f ms)", (time.perf_counter() - t0) * 1000)
         except Exception as exc:  # noqa: BLE001
             log.debug("Screen names failed: %s", exc)
 
     # -- worker thread ---------------------------------------------------
     def _process(self, audio, sr, live: LiveSession | None = None, target: dict | None = None,
-                 job: int | None = None) -> None:
+                 job: int | None = None, names: list[str] | None = None) -> None:
         if self._cancelled(job):
             self.bridge.discarded.emit()
             return
         self.polisher.last_issue = ""
         self._cur_target = target  # where this recording started (Insert into original field)
+        self._context_names = names if names is not None else []
         partly_live = live is not None and bool(live.parts)
         try:
-            if not self.transcriber.ready.wait(timeout=300):
-                raise RuntimeError("Speech model is still loading")
+            if not wait_for_speech(self.transcriber, lambda: self._cancelled(job)):
+                self.bridge.discarded.emit()
+                return
             t0 = time.perf_counter()
             if live is not None and live.parts:
                 raw = live.finish(audio, sr)  # most of it was transcribed while you talked
@@ -1149,10 +1174,14 @@ class MurmrApp:
             self.bridge.discarded.emit()
             return
         try:
-            if not self.transcriber.ready.wait(timeout=300):
-                raise RuntimeError("Speech model is still loading")
+            if not wait_for_speech(self.transcriber, lambda: self._cancelled(job)):
+                self.bridge.discarded.emit()
+                return
             t0 = time.perf_counter()
             instruction = textproc.process(self.transcriber.transcribe(audio, sr), commands=False)
+            if self._cancelled(job):
+                self.bridge.discarded.emit()
+                return
             if not instruction:
                 self.bridge.done.emit("")
                 return
@@ -1163,6 +1192,9 @@ class MurmrApp:
                 if action is not None:
                     log.info("Computer command: %s", action.kind)
                     try:
+                        if self._cancelled(job):
+                            self.bridge.discarded.emit()
+                            return
                         said = commands.run(action)
                     except RuntimeError as exc:
                         self.bridge.failed.emit(str(exc))
@@ -1175,11 +1207,20 @@ class MurmrApp:
                     return
             self.hotkeys.wait_for_modifiers_released()
             self._focus = f = focus.inspect()
+            if self._cancelled(job):
+                self.bridge.discarded.emit()
+                return
+            if f.is_password:
+                self.bridge.failed.emit("Command Mode is disabled in password fields")
+                return
             selection = f.read_selection()
             if selection is None and not f.is_terminal:  # Ctrl+C in a terminal would interrupt
                 selection = self.injector.copy_selection()
             log.info("Command (%d words) on %s (%d chars selected)", len(instruction.split()),
                      f.app or "?", len(selection or ""))
+            if self._cancelled(job):
+                self.bridge.discarded.emit()
+                return
             result = self.polisher.command(instruction, selection, app=f.app)
             if not result.strip():
                 raise RuntimeError("The AI returned nothing")
@@ -1231,41 +1272,12 @@ class MurmrApp:
     def _clean(self, raw: str) -> str:
         self.hotkeys.wait_for_modifiers_released()
         self._focus = f = self._target()
-        style = self._mode_for(f)
-        self._last_style = style
-        terms, corrections = self.dictionary.snapshot()
-        known = {t.lower() for t in terms}
-        names = [n for n in self._context_names if n.lower() not in known] \
-            if self.cfg.screen_context else []
-        replacements = {**corrections, **self.cfg.replacements}
-        text = textproc.process(raw, fillers=self.cfg.remove_fillers,
-                                commands=self.cfg.voice_commands,
-                                replacements=replacements, terms=terms,
-                                smart=self.cfg.smart_formatting)
-        if names:  # careful matching: only words heard as names, only real misspellings
-            text = textproc.apply_terms(text, names, threshold=0.86, min_len=5, case_only=False)
-        snippets = self.dictionary.snippets_snapshot()
-        triggers = textproc.find_snippets(text, snippets)
-        if f.is_password:
-            style = "exact"  # a password: exactly what you said, never sent to the AI
-        if style == "exact" or self.tuning_active():
-            polished = text  # code & terminals: your words; while training: GPU is busy
-        else:
-            polished = self.polisher.polish(
-                text, app=f.app, terms=terms + names[:40],
-                mode_prompt=styles.prompt_for(style, self.cfg.custom_mode_prompt),
-                language=self.cfg.output_language, allow_drop=style == "notes")
-        if triggers and textproc.find_snippets(polished, snippets) != triggers:
-            polished = text  # the AI reworded a snippet trigger; keep the original wording
-        # Corrections again: the LLM may have reintroduced a misspelling.
-        text = textproc.apply_replacements(polished, replacements)
-        text = styles.apply(text, style, keep=set(terms) | set(names))
-        log.info("Style: %s (%s)", style, styles.category(f.app, f.title, f.is_terminal))
-        if triggers:  # last, so neither the AI nor the rules touch the saved text
-            text = textproc.expand_snippets(text, snippets)
-            log.info("Snippets used: %d", len(triggers))
-        # Never end with a newline: some apps treat it as Enter and send the message.
-        return text.strip()
+        self._last_style = "exact" if f.is_password else self._mode_for(f)
+        log.info("Style: %s (%s)", self._last_style, styles.category(f.app, f.title, f.is_terminal))
+        return format_dictation(
+            raw, self._last_style, self.cfg, self.dictionary, self.polisher,
+            app=f.app, context=self._context_names if self.cfg.screen_context else (),
+            allow_ai=self._last_style != "exact" and not self.tuning_active())
 
     @staticmethod
     def _moved_away(f) -> str:
@@ -1331,23 +1343,13 @@ class MurmrApp:
     def _on_done(self, text: str) -> None:
         if self._welcome is not None:
             self._welcome.dictated(text)
-        self.pending -= 1
-        if not self.pending:
-            self.overlay.set_mode("dictate")
-        if not self.recording:
-            if text:
-                self.overlay.set_state("transcribing" if self.pending else "idle")
-            else:
-                self.overlay.set_state("idle")
-                self.overlay.flash(getattr(self, "_empty_reason", "") or "Didn't catch that", seconds=2.5)
-                self._empty_reason = ""
+        self._on_discarded()
+        if not self.recording and not text:
+            self.overlay.flash(getattr(self, "_empty_reason", "") or "Didn't catch that", seconds=2.5)
+            self._empty_reason = ""
 
     def _on_failed(self, err: str) -> None:
-        self.pending -= 1
-        if not self.pending:
-            self.overlay.set_mode("dictate")
-        if not self.recording:
-            self.overlay.set_state("idle")
+        self._on_discarded()
         self.sounds.play("error")
         self.overlay.flash(err[:60] or "Transcription failed", error=True, seconds=3)
 
@@ -1508,6 +1510,9 @@ class MurmrApp:
         self.hotkeys.wait_for_modifiers_released()
         try:
             f = focus.inspect()
+            if f.is_password:
+                self.bridge.notice.emit("Select text outside a password field", True)
+                return
             text, how = f.read_selection(), "accessibility"
             if text is None and not f.is_terminal:  # Ctrl+C in a terminal would interrupt
                 text, how = self.injector.copy_selection(), "copy"
@@ -1582,6 +1587,7 @@ class MurmrApp:
                                  profile_dir=config_mod.config_dir() / "training",
                                  room=self.cfg.meeting_room,
                                  people=self.people_store().known() if self.cfg.remember_voices else None)
+        self._archive.track(session)
         try:
             session.start()
         except Exception as exc:  # noqa: BLE001
@@ -1628,25 +1634,17 @@ class MurmrApp:
         if self._captions_on and session.keep:
             self.set_captions(False)
 
-        def work():
-            lines = session.stop()
-            if not session.keep:
+        def completed(mid):
+            if not session.keep or getattr(self, "_shut_down", False):
                 return
-            if not lines:
-                log.info("Meeting notes stopped: nothing was said")
-                self.bridge.meeting_changed.emit("")
-                return
-            meeting = {"started": session.started, "duration": round(session.elapsed, 1),
-                       "sources": [c.capture.who for c in session.channels],
-                       "lines": [line.__dict__ for line in lines], "title": "", "summary": ""}
-            mid = self.meeting_store().save(meeting)
-            log.info("Meeting saved: %s (%d lines, %.0f min)", mid, len(lines), session.elapsed / 60)
-            self._remember_voices(mid, session)
             self.bridge.meeting_changed.emit(mid)
-            if self.ai_available():
-                self._summarize(mid)
+            if mid:
+                self._remember_voices(mid, session)
+                if self.ai_available():
+                    self._summarize(mid)
 
-        threading.Thread(target=work, name="meeting-stop", daemon=True).start()
+        self._archive.finish_async(session, completed, lambda: self.bridge.notice.emit(
+            "Could not save the meeting. Check disk space.", True))
 
     def summarize_meeting(self, meeting_id: str) -> None:
         threading.Thread(target=self._summarize, args=(meeting_id,), name="meeting-summary",
@@ -1656,36 +1654,21 @@ class MurmrApp:
         return self._summary_state.get(meeting_id, "")
 
     def _summarize(self, mid: str) -> None:
-        from .llm import summarize_meeting
-        from .meetings import transcript_text
+        from .meeting_tasks import summarize
 
-        store = self.meeting_store()
-        meeting = store.load(mid)
-        if meeting is None:
-            return
-        if not self.polisher.reachable(wait=True):
-            meeting["summary_error"] = ("Summaries need the local AI. Install Ollama and run "
-                                        f"“ollama pull {self.cfg.llm_cleanup.model}”, then "
-                                        "click Summarize again. The transcript is saved.")
-            store.save(meeting)
-            self.bridge.meeting_changed.emit(mid)
-            return
-
-        def progress(msg: str) -> None:
+        def progress(msg):
             self._summary_state[mid] = msg
             self.bridge.meeting_changed.emit(mid)
 
         progress("Summarizing…")
         try:
-            title, summary = summarize_meeting(self.polisher, transcript_text(meeting["lines"]), progress)
-            meeting.update(title=title, summary=summary, summary_error="")
-            log.info("Meeting summarized (%d characters)", len(title or ""))
-        except Exception as exc:  # noqa: BLE001
-            log.exception("Meeting summary failed")
-            meeting["summary_error"] = f"The summary failed ({exc}). Click Summarize again."
-        store.save(meeting)
-        self._summary_state.pop(mid, None)
-        self.bridge.meeting_changed.emit(mid)
+            summarize(self.meeting_store(), mid, self.polisher, progress)
+        except Exception:
+            log.exception("Could not update meeting")
+            self.bridge.notice.emit("Could not update meeting notes", True)
+        finally:
+            self._summary_state.pop(mid, None)
+            self.bridge.meeting_changed.emit(mid)
 
     def meetings(self) -> list[dict]:
         return self.meeting_store().list()
@@ -1758,19 +1741,21 @@ class MurmrApp:
 
         new = " ".join(new.split())
         store = self.meeting_store()
-        m = store.load(meeting_id)
-        if m is None or not new or new == old:
+        if not new or new == old:
             return
-        for line in m.get("lines", []):
-            if line.get("who") == old:
-                line["who"] = new
-        pattern = re.compile(rf"(?<![\w]){re.escape(old)}(?![\w])")
-        for key in ("summary", "title"):
-            if m.get(key):
-                m[key] = pattern.sub(new, m[key])
-        names = m.setdefault("speakers", {})
-        names[old] = new
-        store.save(m)
+
+        def rename(m):
+            for line in m.get("lines", []):
+                if line["who"] == old:
+                    line["who"] = new
+            pattern = re.compile(rf"(?<![\w]){re.escape(old)}(?![\w])")
+            for key in ("summary", "title"):
+                if m.get(key):
+                    m[key] = pattern.sub(lambda _: new, m[key])
+            m.setdefault("speakers", {})[old] = new
+
+        if not store.update(meeting_id, rename):
+            return
         recent = getattr(self, "_recent_prints", {}).get(meeting_id, {})
         if old in recent:  # still in memory: the meeting just ended
             recent[new] = recent.pop(old)
@@ -1901,7 +1886,19 @@ class MurmrApp:
         if self.window is None:
             from .window import MainWindow
 
-            self.window = MainWindow(self)
+            self.window = MainWindow(self, mic_options=[])
+            self.bridge.microphones_ready.connect(self.window.settings.set_microphones)
+            self.bridge.storage_ready.connect(self.window.settings.show_storage)
+
+            def devices():
+                from .audio import input_devices
+
+                try:
+                    self.bridge.microphones_ready.emit(input_devices())
+                except Exception:
+                    log.exception("Could not list microphones")
+
+            threading.Thread(target=devices, name="mic-list", daemon=True).start()
         if page is not None:
             self.window.show_page(page)
         self.window.bring_to_front()
@@ -2020,6 +2017,10 @@ class MurmrApp:
                 autostart.set_enabled(bool(value))
             except Exception as exc:  # noqa: BLE001
                 return f"Couldn't change launch at login: {exc}"
+            return None
+        elif key == "share_remote_context":
+            cfg.llm_cleanup.share_remote_context = bool(value)
+            config_mod.save(cfg)
             return None
         elif key == "llm_mode":  # off | smart | always
             if value == "off":
@@ -2153,10 +2154,30 @@ class MurmrApp:
             return False
         return True
 
-    def voice_storage(self) -> dict:
+    def voice_storage(self) -> dict | None:
+        """Settings can refresh frequently. Keep full directory scans off the UI thread."""
         from .privacy import storage
 
-        return storage()
+        cached = getattr(self, "_storage_cache", None)
+        if getattr(self, "_storage_busy", False) or time.monotonic() < getattr(self, "_storage_until", 0):
+            return cached
+        self._storage_busy = True
+        generation = getattr(self, "_storage_generation", 0)
+
+        def scan():
+            try:
+                result = storage()
+                if generation == getattr(self, "_storage_generation", 0):
+                    self._storage_cache = result
+                    self._storage_until = time.monotonic() + 5
+                    self.bridge.storage_ready.emit(result)
+            except OSError:
+                log.warning("Voice storage changed during scan")
+            finally:
+                self._storage_busy = False
+
+        threading.Thread(target=scan, name="voice-storage", daemon=True).start()
+        return cached
 
     def managed_reason(self) -> str:
         if not hasattr(self, "_managed"):
@@ -2172,6 +2193,8 @@ class MurmrApp:
         if self._reading_store_ref() is not None:
             self._reading_store_ref().delete_all()
         restart = delete_everything(self.cfg)
+        self._storage_generation = getattr(self, "_storage_generation", 0) + 1
+        self._storage_cache, self._storage_until, self._storage_busy = None, 0, False
         if self.cfg.save_training_audio:
             self.training = TrainingStore(config_mod.config_dir() / "training", self.cfg.training_max_mb)
         self._reading_store = None
@@ -2480,13 +2503,8 @@ class MurmrApp:
 
         if self._meeting is not None:  # save the notes taken so far
             session, self._meeting = self._meeting, None
-            lines = session.stop()
-            if session.keep and lines:
-                self.meeting_store().save({
-                    "started": session.started, "duration": round(session.elapsed, 1),
-                    "sources": [c.capture.who for c in session.channels], "title": "", "summary": "",
-                    "lines": [line.__dict__ for line in lines],
-                    "summary_error": "Murmr closed before summarizing. Click Summarize again."})
+            self._archive.finish(session)
+        self._archive.drain()
 
         try:
             from .applellm import close_shared

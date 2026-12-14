@@ -109,6 +109,7 @@ class PTTStateMachine:
         self.mode = self.DICTATE
         self._started: Hotkey | None = None  # the shortcut that started this recording
         self.held: set[str] = set()
+        self._missing: set[str] = set()
         self._armed = True
         self._t_start = 0.0
         self._last_tap_end = -1e9
@@ -154,6 +155,7 @@ class PTTStateMachine:
     def press(self, names: set[str]) -> None:
         with self._lock:
             new = names - self.held
+            self._missing -= names
             self.held |= names
             if not new:
                 return  # auto-repeat
@@ -228,6 +230,19 @@ class PTTStateMachine:
     def modifiers_held(self) -> bool:
         return bool(self.held & MODIFIERS)
 
+    def reconcile_modifiers(self, down: Callable[[str], bool]) -> None:
+        """Recover missed key-up events without ending a hands-free recording.
+
+        Require two consecutive polls after the last key-down. Only inspect the
+        modifiers already reported by the keyboard hook.
+        """
+        with self._lock:
+            missing = {key for key in self.held if key in _WIN_MODIFIERS and not down(key)}
+            released = missing & self._missing
+            self._missing = missing - released
+            if released:
+                self.release(released)
+
     # -- internals -------------------------------------------------------
     def _begin(self, now: float, mode: str, hotkey: Hotkey | None = None) -> None:
         self.state = self.HOLDING
@@ -250,6 +265,20 @@ class PTTStateMachine:
         self.state = self.IDLE
         self._armed = not self._any_satisfied()
         self.on_cancel(silent)
+
+
+_WIN_MODIFIERS = {"ctrl": (0x11,), "ctrl_l": (0xa2,), "ctrl_r": (0xa3,),
+                  "alt": (0x12,), "alt_l": (0xa4,), "alt_r": (0xa5,), "alt_gr": (0xa5,),
+                  "shift": (0x10,), "shift_l": (0xa0,), "shift_r": (0xa1,),
+                  "cmd": (0x5b, 0x5c), "cmd_l": (0x5b,), "cmd_r": (0x5c,)}
+
+
+def reconcile_windows_keys(sm: PTTStateMachine) -> None:
+    if sys.platform == "win32" and sm.held:
+        import ctypes
+
+        pressed = ctypes.windll.user32.GetAsyncKeyState
+        sm.reconcile_modifiers(lambda key: any(pressed(vk) & 0x8000 for vk in _WIN_MODIFIERS[key]))
 
 
 _GENERIC_MOD = {"ctrl": "ctrl", "ctrl_l": "ctrl", "ctrl_r": "ctrl", "alt": "alt", "alt_l": "alt",

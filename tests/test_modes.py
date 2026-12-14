@@ -106,7 +106,8 @@ def test_history_row_shows_original_and_redo(tmp_path):
 
     row = EntryRow({"t": 1, "raw": "um hi there", "text": "Hi there."}, lambda r: None, None, Ctl())
     assert row.original is not None and row.redo is not None
-    row.original.click()
+    assert row.redo.actions()
+    row.original.trigger()
     assert row.heard.isVisibleTo(row) and "um hi there" in row.heard.text()
     same = EntryRow({"t": 1, "raw": "hi there", "text": "Hi there"}, lambda r: None)
     assert same.original is None and same.redo is None
