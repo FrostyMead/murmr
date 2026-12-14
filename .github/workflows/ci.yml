@@ -21,9 +21,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - name: Linux audio and Qt libraries
+      - name: Start a headless audio server for Linux tests
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libportaudio2 libegl1 libxkbcommon0
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libportaudio2 libegl1 libxkbcommon0 pulseaudio pulseaudio-utils
+          # PortAudio connects during import. Keep PulseAudio alive across the install step.
+          pulseaudio --start --exit-idle-time=-1
+          pactl info
       - name: Install
         shell: bash
         run: |
