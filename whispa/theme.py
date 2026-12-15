@@ -30,19 +30,19 @@ class Palette:
 
 
 LIGHT = Palette(
-    bg="#f4f7fa", sidebar="#111d2d", surface="#ffffff", surface_hover="#eaf2f5",
-    border="#dce5ed", text="#162337", muted="#51647b", faint="#61738a",
-    accent="#007865", accent_text="#ffffff", accent_hover="#006456",
-    keycap="#f4f8fa", keycap_border="#c6d4e0", danger="#bd3e54", success="#08775f",
-    track_off="#adbdcb",
+    bg="#fdfdfd", sidebar="#17181e", surface="#ffffff", surface_hover="#f4f5f7",
+    border="#e5e6ea", text="#191a20", muted="#60636e", faint="#70737e",
+    accent="#087463", accent_text="#ffffff", accent_hover="#075e52",
+    keycap="#fafafa", keycap_border="#dcdee3", danger="#b9334a", success="#087463",
+    track_off="#adb0ba",
 )
 
 DARK = Palette(
-    bg="#101823", sidebar="#0b121f", surface="#172333", surface_hover="#21344b",
-    border="#2b3b50", text="#f0f6ff", muted="#b2c2d7", faint="#92a7be",
-    accent="#56e0c0", accent_text="#0c2426", accent_hover="#7ce9cf",
-    keycap="#25364a", keycap_border="#40556d", danger="#e45a76", success="#5fe4bb",
-    track_off="#465972",
+    bg="#1c1d23", sidebar="#121318", surface="#23242b", surface_hover="#2b2d35",
+    border="#32343d", text="#f3f3f6", muted="#bbbdc8", faint="#a1a4b2",
+    accent="#7cebd0", accent_text="#102420", accent_hover="#97f1db",
+    keycap="#2b2c35", keycap_border="#484b56", danger="#f46a80", success="#7cebd0",
+    track_off="#545766",
 )
 
 
@@ -84,40 +84,35 @@ def stylesheet(p: Palette) -> str:
 * {{ font-size: 13px; color: {p.text}; {_font_family()} }}
 QWidget#root, QStackedWidget, QScrollArea, QScrollArea > QWidget > QWidget {{ background: {p.bg}; }}
 QWidget#sidebar {{ background: {p.sidebar}; }}
-QLabel#brand {{ color: #f6faff; font-size: 20px; font-weight: 700; padding-left: 4px; }}
-QLabel#version {{ color: #91a6c0; font-size: 11px; padding-left: 6px; }}
-QLabel#sideStatus {{ color: #d1deed; font-size: 12px; padding: 5px 6px; }}
+QLabel#brand {{ color: #fafaff; font-size: 23px; font-weight: 650; }}
+QLabel#version {{ color: #9799a7; font-size: 11px; padding: 7px 0 0 25px; }}
+QLabel#monitorCaption {{ color: #f6f6fa; font-size: 16px; font-weight: 600; }}
+QLabel#monitorDetail, QLabel#hold {{ color: #afb1c1; font-size: 12px; }}
+QLabel#sideKey {{ color: #edeef7; padding: 2px 6px; border-radius: 5px; border: 1px solid #484952;
+    border-bottom-width: 2px; background: #2b2c34; font-weight: 600; font-size: 12px; }}
 QPushButton#nav {{
-    text-align: left; padding: 10px 10px; border-radius: 10px; border: 1px solid transparent;
-    background: transparent; color: #b6c6dc; font-weight: 500; min-height: 18px;
+    text-align: left; padding: 9px 11px; border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: #c6c6d0; font-size: 14px; font-weight: 500; min-height: 20px;
 }}
-QPushButton#nav:hover {{ background: #213449; color: #ffffff; }}
-QPushButton#nav:checked {{ background: #1e4149; color: #80f3d6; font-weight: 600; }}
-QPushButton#nav:focus {{ border-color: #56beaa; }}
-QLabel#heroTitle {{ color: white; font-size: 25px; font-weight: 700; background: transparent; }}
-QLabel#heroSubtitle {{ color: #d3e5f0; font-size: 13px; background: transparent; }}
-QLabel#heroKey {{ color: #81f4db; font-size: 13px; font-weight: 650; background: transparent; }}
-QFrame#metric {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 13px; }}
-QLabel#empty {{ background: {p.surface}; padding: 28px 18px; border: 1px dashed {p.border};
-    border-radius: 12px; color: {p.muted}; }}
-QPushButton#jump {{ background: transparent; border: 1px solid {p.border}; border-radius: 13px;
-    padding: 3px 11px; color: {p.muted}; font-weight: 500; font-size: 12px; }}
-QPushButton#jump:hover {{ background: {p.surface}; color: {p.text}; }}
-
-QLabel#h1 {{ font-size: 26px; font-weight: 700; }}
-QLabel#h2 {{ font-size: 16px; font-weight: 650; }}
+QPushButton#nav:hover {{ background: #25262e; color: #ffffff; }}
+QPushButton#nav:checked {{ background: #303139; color: #ffffff; font-weight: 600; }}
+QPushButton#nav:focus {{ border-color: #595c68; }}
+QPushButton#nav:checked:focus {{ border-color: #41434e; }}
+QLabel#h1 {{ font-size: 29px; font-weight: 650; }}
+QLabel#h2 {{ font-size: 17px; font-weight: 600; }}
 QLabel#rowTitle {{ font-weight: 600; }}
 QLabel#sub, QLabel#muted {{ color: {p.muted}; }}
 QLabel#faint {{ color: {p.faint}; font-size: 12px; }}
-QLabel#day {{ color: {p.muted}; font-size: 12px; font-weight: 600; padding: 14px 4px 4px 4px; }}
-QLabel#statValue {{ font-size: 24px; font-weight: 700; }}
-QLabel#statLabel {{ color: {p.muted}; font-size: 12px; }}
+QLabel#day {{ color: {p.faint}; font-size: 11px; font-weight: 650; letter-spacing: 1.3px;
+    padding: 30px 0 12px 0; }}
+QLabel#statValue {{ font-size: 23px; font-weight: 600; }}
+QLabel#statLabel {{ color: {p.muted}; font-size: 13px; }}
 QLabel#error {{ color: {p.danger}; font-size: 12px; }}
 QLabel#ok {{ color: {p.success}; font-size: 12px; }}
 QLabel#time {{ color: {p.faint}; font-size: 12px; }}
-QLabel#app {{ color: {p.accent}; font-size: 12px; font-weight: 600; }}
-QLabel#entry {{ font-size: 14px; }}
-QLabel#command {{ color: #8b5cf6; font-size: 12px; font-weight: 600; }}
+QLabel#app {{ color: {p.muted}; font-size: 13px; font-weight: 600; }}
+QLabel#entry {{ font-size: 15px; }}
+QLabel#command {{ color: {p.accent}; font-size: 13px; font-weight: 500; }}
 QLabel#keycap {{ background: {p.keycap}; border: 1px solid {p.keycap_border};
     border-bottom-width: 2px; border-radius: 6px; padding: 3px 9px; font-weight: 600; font-size: 12px; }}
 QFrame#chipFrame {{ background: {p.surface_hover}; border: 1px solid {p.border}; border-radius: 12px; }}
@@ -128,17 +123,16 @@ QLabel#arrow {{ color: {p.faint}; font-size: 15px; }}
 QFrame#card {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
 QFrame#row {{ background: transparent; border: none; border-top: 1px solid {p.border}; }}
 QFrame#row[first="true"] {{ border-top: none; }}
-QFrame#entryRow {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
-QFrame#entryRow:hover {{ background: {p.surface_hover}; }}
+QFrame#entryRow {{ background: transparent; border: none; border-top: 1px solid {p.border}; }}
 
 QPushButton {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px;
     padding: 6px 14px; font-weight: 600; min-height: 18px; }}
 QPushButton:hover {{ background: {p.surface_hover}; }}
 QPushButton:focus {{ border-color: {p.accent}; }}
 QPushButton:disabled {{ color: {p.faint}; }}
-QPushButton#menu {{ padding: 4px; background: transparent; border: none; font-weight: 700;
-    color: {p.muted}; border-radius: 6px; }}
-QPushButton#menu:hover {{ background: {p.border}; }}
+QPushButton#menu {{ padding: 0; background: transparent; border: 1px solid transparent; border-radius: 6px; }}
+QPushButton#menu:focus {{ border-color: {p.accent}; }}
+QPushButton#menu:hover {{ background: {p.surface_hover}; }}
 QPushButton#menu::menu-indicator {{ image: none; }}
 QMenu {{ background: {p.surface}; color: {p.text}; padding: 5px; border: 1px solid {p.border}; }}
 QMenu::item {{ padding: 7px 18px; border-radius: 5px; }}
@@ -157,6 +151,8 @@ QPushButton#link {{ background: transparent; border: none; padding: 0; color: {p
 QLineEdit, QComboBox, QPlainTextEdit {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px;
     padding: 6px 10px; selection-background-color: {p.accent}; selection-color: {p.accent_text}; }}
 QLineEdit, QComboBox {{ min-height: 18px; }}
+QLineEdit#search {{ padding: 7px 9px 7px 6px; background: {p.surface_hover}; border-color: transparent; }}
+QLineEdit#search:focus {{ background: {p.surface}; border-color: {p.keycap_border}; }}
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {p.accent}; }}
 QComboBox::drop-down {{ border: none; width: 26px; }}
 QComboBox::down-arrow {{ image: url("{_arrow(p.muted)}"); width: 10px; height: 10px; }}
