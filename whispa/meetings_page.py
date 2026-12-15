@@ -8,8 +8,8 @@ import sys
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QMessageBox, QPushButton,
-                               QScrollArea, QTextBrowser, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLineEdit, QMenu,
+                               QMessageBox, QPushButton, QScrollArea, QTextBrowser, QVBoxLayout, QWidget)
 
 from .meetings import fmt_time, system_audio_supported, to_markdown, transcript_text
 from .widgets import Label, Switch, setting_row
@@ -220,13 +220,12 @@ class LiveTranscript:
 
 class MeetingsPage(QScrollArea):
     def __init__(self, ctl):
-        from .window import _page, _section
+        from .window import _page
 
         super().__init__()
         self.ctl = ctl
         cfg = ctl.cfg
-        area, lay = _page("Meetings", "Transcribe calls and conversations on this computer. "
-                          "Murmr saves the text and discards the audio.")
+        area, lay = _page("Meetings", "")
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setWidget(area.takeWidget())
@@ -234,7 +233,24 @@ class MeetingsPage(QScrollArea):
         self.setAcceptDrops(True)  # drop an audio / video file here to transcribe it
 
         # -- controls
-        sec = _section(lay, "Notes")
+        self.setup_card, setup = self._card()
+        lay.addWidget(self.setup_card)
+        self.source_label = Label()
+        self.source_label.setObjectName("rowTitle")
+        self.source_label.setWordWrap(True)
+        self.options = QPushButton("Audio settings")
+        self.options.setCheckable(True)
+        source_row = QHBoxLayout()
+        source_row.addWidget(self.source_label, 1)
+        source_row.addWidget(self.options)
+        setup.addLayout(source_row)
+        self.inputs = QWidget()
+        sec = QVBoxLayout(self.inputs)
+        sec.setContentsMargins(0, 0, 0, 0)
+        sec.setSpacing(0)
+        setup.addWidget(self.inputs)
+        self.inputs.hide()
+        self.options.toggled.connect(self.inputs.setVisible)
         self.mic_sw = Switch(cfg.meeting_mic)
         self.mic_sw.toggled.connect(lambda on: ctl.update_setting("meeting_mic", on))
         sec.addWidget(setting_row("My microphone", "What you say, labelled “You”.", self.mic_sw,
@@ -264,6 +280,9 @@ class MeetingsPage(QScrollArea):
         self.people_box.setContentsMargins(0, 0, 0, 0)
         self.people_box.setSpacing(0)
         sec.addWidget(self.people_host)
+        for switch in (self.mic_sw, self.sys_sw, self.room_sw):
+            switch.toggled.connect(self._update_sources)
+        self._update_sources()
         self.start_btn = QPushButton("Start meeting notes")
         self.start_btn.setObjectName("primary")
         self.start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -286,16 +305,12 @@ class MeetingsPage(QScrollArea):
         flow = FlowLayout(host, spacing=8)  # wraps onto more lines in a narrow window
         for b in (self.start_btn, self.captions_btn, self.file_btn):
             flow.addWidget(b)
-        host.setContentsMargins(0, 12, 0, 4)
-        sec.addWidget(host)
-        self.status.setContentsMargins(0, 0, 0, 6)
-        sec.addWidget(self.status)
-        consent = Label("Let everyone know you're taking notes: in some places, recording or "
-                        "transcribing a conversation needs everyone's consent.")
-        consent.setObjectName("faint")
-        consent.setWordWrap(True)
-        consent.setContentsMargins(0, 0, 0, 10)
-        sec.addWidget(consent)
+        setup.addWidget(host)
+        setup.addWidget(self.status)
+        self.consent = Label("Ask everyone before you start. Murmr keeps the text on this computer and discards the audio.")
+        self.consent.setObjectName("faint")
+        self.consent.setWordWrap(True)
+        setup.addWidget(self.consent)
 
         # -- live transcript
         self.live_head = Label("Live transcript")
@@ -303,7 +318,7 @@ class MeetingsPage(QScrollArea):
         lay.addSpacing(10)
         lay.addWidget(self.live_head)
         self.live_card, live = self._card()
-        self.live_view = _browser(220)
+        self.live_view = _browser(320)
         self.live_view.setOpenLinks(False)
         self.live_view.anchorClicked.connect(self._live_clicked)
         live.addWidget(self.live_view)
@@ -327,12 +342,15 @@ class MeetingsPage(QScrollArea):
 
         # -- a meeting's notes
         self.detail_card, d = self._card()
+        d.setSpacing(10)
+        setup.setSpacing(10)
         top = QHBoxLayout()
         self.detail_title = Label("")
         self.detail_title.setObjectName("h2")
         self.detail_title.setWordWrap(True)
+        self.detail_title.setTextFormat(Qt.TextFormat.PlainText)
         top.addWidget(self.detail_title, 1)
-        close = QPushButton("✕")
+        close = QPushButton("Back to meetings")
         close.setObjectName("icon")
         close.setToolTip("Close")
         close.clicked.connect(lambda: self.open_meeting(None))
@@ -341,41 +359,83 @@ class MeetingsPage(QScrollArea):
         self.detail_meta = Label("")
         self.detail_meta.setObjectName("faint")
         d.addWidget(self.detail_meta)
+        self.detail_meta.setWordWrap(True)
+        self.notice = Label()
+        self.notice.setObjectName("muted")
+        self.notice.setWordWrap(True)
+        self.notice.setTextFormat(Qt.TextFormat.PlainText)
+        d.addWidget(self.notice)
+        actions = QWidget()
+        acts = FlowLayout(actions, spacing=6)
+        self.copy_summary = QPushButton("Copy summary")
+        self.copy_summary.clicked.connect(self._copy_summary)
+        acts.addWidget(self.copy_summary)
+        copy = QPushButton("Copy transcript")
+        copy.clicked.connect(self._copy_transcript)
+        acts.addWidget(copy)
+        self.resum_btn = QPushButton("Summarize again")
+        self.resum_btn.clicked.connect(self._resummarize)
+        acts.addWidget(self.resum_btn)
+        more = QPushButton("More")
+        menu = QMenu(more)
+        menu.addAction("Rename meeting…", self._rename_meeting)
+        menu.addAction("Export Markdown…", self._export)
+        menu.addSeparator()
+        menu.addAction("Delete meeting…", self._delete)
+        more.setMenu(menu)
+        acts.addWidget(more)
+        d.addWidget(actions)
         self.summary_view = _browser(60, fit=True)
         d.addWidget(self.summary_view)
-        acts = QHBoxLayout()
-        acts.setContentsMargins(0, 6, 0, 6)
-        for text, fn in (("Copy summary", self._copy_summary), ("Copy transcript", self._copy_transcript),
-                         ("Export…", self._export), ("Summarize again", self._resummarize),
-                         ("Delete", self._delete)):
-            b = QPushButton(text)
-            b.clicked.connect(fn)
-            acts.addWidget(b)
-            if text == "Summarize again":
-                self.resum_btn = b
-        acts.addStretch(1)
-        d.addLayout(acts)
-        self.transcript_view = _browser(160, max_h=420)
+        bar = QHBoxLayout()
+        bar.setSpacing(10)
+        heading = Label("Transcript")
+        heading.setObjectName("rowTitle")
+        bar.addWidget(heading)
+        self.find_line = QLineEdit()
+        self.find_line.setObjectName("search")
+        self.find_line.setPlaceholderText("Find in transcript")
+        self.find_line.setClearButtonEnabled(True)
+        self.find_line.textChanged.connect(lambda _: self._find_line(reset=True))
+        self.find_line.returnPressed.connect(self._find_line)
+        bar.addWidget(self.find_line, 1)
+        self.next_btn = QPushButton("Next")
+        self.next_btn.clicked.connect(self._find_line)
+        bar.addWidget(self.next_btn)
+        d.addLayout(bar)
+        self.transcript_view = _browser(250, max_h=480)
         self.transcript_view.setOpenLinks(False)
         self.transcript_view.anchorClicked.connect(self._speaker_clicked)
-        self.rename_hint = Label("Click a speaker's name to name them; it changes everywhere in "
-                                 "these notes.")
+        self.rename_hint = Label("Select a name to rename the speaker or a line to correct it.")
         self.rename_hint.setObjectName("faint")
-        self.rename_hint.setContentsMargins(4, 6, 0, 2)
+        self.rename_hint.setWordWrap(True)
         d.addWidget(self.rename_hint)
         d.addWidget(self.transcript_view)
         lay.addSpacing(10)
         lay.addWidget(self.detail_card)
 
         # -- past meetings
-        head = Label("Past meetings")
+        self.library_bar = QWidget()
+        library = QHBoxLayout(self.library_bar)
+        library.setContentsMargins(0, 10, 0, 0)
+        head = Label("Saved meetings")
         head.setObjectName("h2")
-        lay.addSpacing(10)
-        lay.addWidget(head)
+        library.addWidget(head, 1)
+        self.search = QLineEdit()
+        self.search.setObjectName("search")
+        self.search.setPlaceholderText("Search meetings")
+        self.search.setToolTip("Search titles, people, summaries and transcripts")
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedWidth(200)
+        self.search.textChanged.connect(self._filter_list)
+        library.addWidget(self.search)
+        lay.addWidget(self.library_bar)
         self.list_card, self.list = self._card()
         lay.addWidget(self.list_card)
         lay.addStretch(1)
 
+        self._saved = []
+        self._limit = 40
         self._timer = QTimer(self)
         self._timer.setInterval(500)
         self._timer.timeout.connect(self._tick)
@@ -388,6 +448,25 @@ class MeetingsPage(QScrollArea):
         inner.setContentsMargins(18, 12, 18, 12)
         return frame, inner
 
+    def _update_sources(self):
+        sources = []
+        if self.mic_sw.isChecked():
+            sources.append("Room microphone" if self.room_sw.isChecked() else "Microphone")
+        if self.sys_sw.isChecked():
+            sources.append("Computer audio")
+        problem = False
+        if self.ctl.meeting_running():
+            session = self.ctl.meeting_session()
+            channels = getattr(session, "channels", [])
+            if channels:
+                sources = ["Microphone" if ch.capture.who == "You" else "Computer audio" for ch in channels]
+            problem = bool(getattr(session, "problems", []))
+        label = " + ".join(sources) or "Choose an audio source"
+        self.source_label.setText(label + (" only. The other source couldn’t start." if problem else ""))
+        self.room_sw.setEnabled(self.mic_sw.isChecked())
+        if hasattr(self, "start_btn") and not self.ctl.meeting_running():
+            self.start_btn.setEnabled(bool(sources))
+
     # -- refresh ---------------------------------------------------------
     def refresh(self) -> None:
         self._fill_people()
@@ -399,6 +478,13 @@ class MeetingsPage(QScrollArea):
         self.start_btn.style().unpolish(self.start_btn)
         self.start_btn.style().polish(self.start_btn)
         self.captions_btn.setChecked(self.ctl.captions_on())
+        self.options.setVisible(not running)
+        self.inputs.setVisible(not running and self.options.isChecked())
+        self.file_btn.setVisible(not running)
+        self.consent.setVisible(not running)
+        self.start_btn.setEnabled(True)
+        self._update_sources()
+        self.status.setVisible(running or bool(self.ctl.meeting_status()) or self.file_btn.text() == "Cancel")
         self.live_head.setVisible(running)
         self.live_card.setVisible(running)
         if running:
@@ -406,9 +492,11 @@ class MeetingsPage(QScrollArea):
             self._tick()
         else:
             self._timer.stop()
-            self.status.setText(self.ctl.meeting_status())
-        self._fill_list()
-        self.open_meeting(self._viewing)
+            if self.file_btn.text() != "Cancel":
+                self.status.setText(self.ctl.meeting_status())
+        if not running:
+            self._fill_list()
+        self.open_meeting(None if running else self._viewing)
 
     def _tick(self) -> None:
         s = self.ctl.meeting_session()
@@ -460,47 +548,83 @@ class MeetingsPage(QScrollArea):
         self.transcript_live.to_live()
 
     def _fill_list(self) -> None:
+        self._saved = self.ctl.meetings()
+        self._filter_list()
+
+    def _filter_list(self, query_text=None):
         from .window import clear_layout
 
+        if query_text is not None:
+            self._limit = 40
         clear_layout(self.list)
-        meetings = self.ctl.meetings()
+        query = self.search.text().casefold().split()
+        meetings = self._saved
+        if query:
+            def matches(m):
+                text = " ".join([m.get("title") or "", m.get("summary") or "", *m.get("speakers", [])]).casefold()
+                return all(word in text or word in m.get("transcript", "") for word in query)
+
+            meetings = [m for m in meetings if matches(m)]
         if not meetings:
-            none = Label("No meetings yet. Start notes when a call begins.")
+            none = Label("No matching meetings." if query else "Start a meeting or drop an audio or video file here.")
             none.setObjectName("faint")
             none.setWordWrap(True)
             none.setContentsMargins(0, 8, 0, 8)
             self.list.addWidget(none)
             return
-        for i, m in enumerate(meetings[:100]):
+        for i, m in enumerate(meetings[:self._limit]):
             when = dt.datetime.fromtimestamp(m["started"]).strftime("%a %d %b, %H:%M")
-            title = m.get("title") or "Meeting notes"
+            title = m.get("title") or m.get("preview") or "Meeting notes"
             controls = QWidget()
             row = QHBoxLayout(controls)
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(6)
             b = QPushButton("Open")
             b.clicked.connect(lambda _=False, mid=m["id"]: self.open_meeting(mid))
-            rm = QPushButton("Delete")
+            rm = QPushButton("×")
+            rm.setObjectName("icon")
+            rm.setAccessibleName("Delete meeting")
             rm.setToolTip("Delete this meeting's notes and transcript")
             rm.clicked.connect(lambda _=False, mid=m["id"], t=title: self._delete_one(mid, t))
             row.addWidget(b)
             row.addWidget(rm)
-            self.list.addWidget(setting_row(title, f"{when} · {fmt_time(m.get('duration') or 0)} · "
-                                            f"{m.get('words', 0)} words", controls, first=i == 0))
+            entry = setting_row(title, f"{when}  ·  {fmt_time(m.get('duration') or 0)}  ·  "
+                                f"{m.get('words', 0):,} words", controls, first=i == 0)
+            self.list.addWidget(entry)
+        if len(meetings) > self._limit:
+            more = QPushButton("Show older meetings")
+            more.clicked.connect(self._show_more)
+            self.list.addWidget(more)
+        if query:
+            return
         all_row = QHBoxLayout()
         all_row.setContentsMargins(0, 10, 0, 6)
         all_row.addStretch(1)
-        wipe = QPushButton(f"Delete all {len(meetings)} meetings" if len(meetings) > 1 else "Delete it")
+        wipe = QPushButton(f"Delete all {len(meetings)} meetings" if len(meetings) > 1 else "Delete meeting")
+        wipe.setObjectName("icon")
         wipe.clicked.connect(self._delete_all)
         all_row.addWidget(wipe)
         self.list.addLayout(all_row)
 
+    def _show_more(self):
+        self._limit += 40
+        self._filter_list()
+
     # -- a meeting -------------------------------------------------------
     def open_meeting(self, meeting_id: str | None) -> None:
-        self._viewing = meeting_id
+        changed = self._viewing != meeting_id
         m = self.ctl.meeting(meeting_id) if meeting_id else None
+        self._viewing = meeting_id if m else None
+        self.setup_card.setVisible(m is None)
+        library = m is None and not self.ctl.meeting_running()
+        self.library_bar.setVisible(library)
+        self.list_card.setVisible(library)
+        if changed:
+            self.verticalScrollBar().setValue(0)
+            self.find_line.clear()
         self.detail_card.setVisible(m is not None)
         if m is None:
+            self._meeting = self._shown_lines = None
             return
         self._meeting = m
         self.detail_title.setText(m.get("title") or "Meeting notes")
@@ -509,7 +633,14 @@ class MeetingsPage(QScrollArea):
         state = self.ctl.summary_state(meeting_id)
         ai = getattr(self, "ai", True)
         self.resum_btn.setVisible(ai)  # summaries need the local AI
-        self.summary_view.setVisible(bool(ai or m.get("summary")))
+        self.copy_summary.setVisible(bool(m.get("summary")))
+        self.summary_view.setVisible(bool(m.get("summary")))
+        self.resum_btn.setText("Summarize again" if m.get("summary") else "Summarize")
+        notice = state or m.get("summary_error") or ""
+        if not notice and m.get("summary_stale"):
+            notice = "Transcript edited. The summary reflects the earlier wording."
+        self.notice.setText(notice)
+        self.notice.setVisible(bool(notice))
         if m.get("summary"):
             import re
 
@@ -521,13 +652,52 @@ class MeetingsPage(QScrollArea):
         else:
             self.summary_view.setPlainText(state or m.get("summary_error") or "No summary yet.")
         self.resum_btn.setEnabled(not state)
-        self.transcript_view.setHtml(lines_html(m.get("lines", []), links=True))
-        QTimer.singleShot(0, lambda: self.ensureWidgetVisible(self.detail_card, 0, 0))
+        lines = m.get("lines", [])
+        if changed or lines != getattr(self, "_shown_lines", None):
+            scroll = self.transcript_view.verticalScrollBar()
+            position = scroll.value()
+            self.transcript_view.setHtml(lines_html(lines, links=True, edit_from=0))
+            self._shown_lines = lines
+            if changed:
+                query = self.search.text().strip()
+                self.find_line.setText(query if query.casefold() in self.transcript_view.toPlainText().casefold() else "")
+            self._find_line(reset=True)
+            if not changed and not self.find_line.text():
+                scroll.setValue(position)
+
+    def _find_line(self, *, reset=False):
+        from PySide6.QtGui import QTextCursor
+
+        text = self.find_line.text().strip()
+        view = self.transcript_view
+        if reset:
+            view.moveCursor(QTextCursor.MoveOperation.Start)
+        found = bool(text) and view.find(text)
+        if text and not found and not reset:
+            view.moveCursor(QTextCursor.MoveOperation.Start)
+            found = view.find(text)
+        self.next_btn.setEnabled(found)
+        self.rename_hint.setText("No matches." if text and not found else
+                                 "Select a name to rename the speaker or a line to correct it.")
+
+    def _rename_meeting(self):
+        m = self._meeting
+        title, ok = QInputDialog.getText(self, "Rename meeting", "Meeting name", text=m.get("title") or "")
+        if ok and title.strip() and self.ctl.rename_meeting(m["id"], title.strip()):
+            self._fill_list()
+            self.open_meeting(m["id"])
 
     def show_summary_progress(self, meeting_id: str) -> None:
+        if self.ctl.meeting_running():
+            return
         if self._viewing == meeting_id:
             self.open_meeting(meeting_id)
-        self._fill_list()
+        if self.file_btn.text() != "Cancel":
+            status = self.ctl.meeting_status()
+            self.status.setText(status)
+            self.status.setVisible(bool(status))
+        if not self.ctl.summary_state(meeting_id):
+            self._fill_list()
 
     def _remember_toggled(self, on: bool) -> None:
         self.ctl.update_setting("remember_voices", on)
@@ -586,8 +756,6 @@ class MeetingsPage(QScrollArea):
         """During the meeting: name a speaker, or correct a line."""
         from urllib.parse import unquote
 
-        from PySide6.QtWidgets import QInputDialog
-
         s = self.ctl.meeting_session()
         if s is None:
             return
@@ -615,8 +783,18 @@ class MeetingsPage(QScrollArea):
     def _speaker_clicked(self, url) -> None:
         from urllib.parse import unquote
 
-        from PySide6.QtWidgets import QInputDialog
-
+        if url.scheme() == "line" and self._viewing:
+            m = self._meeting
+            index = int(url.path())
+            if 0 <= index < len(m["lines"]):
+                line = m["lines"][index]
+                text, ok = QInputDialog.getMultiLineText(self, "Correct this line", line["who"], line["text"])
+                if ok and text.strip() and text.strip() != line["text"]:
+                    if not self.ctl.edit_meeting_line(m["id"], index, line["text"], text.strip()):
+                        QMessageBox.warning(self, "Meeting changed", "Reopen the meeting and try again.")
+                    self._fill_list()
+                    self.open_meeting(m["id"])
+            return
         if url.scheme() != "speaker" or not getattr(self, "_meeting", None):
             return
         old = unquote(url.path() or url.toString()[len("speaker:"):])
@@ -625,6 +803,7 @@ class MeetingsPage(QScrollArea):
                                        text="" if old.startswith(("Person ", "Others")) else old)
         if ok and new.strip():
             self.ctl.rename_speaker(self._meeting["id"], old, new.strip(), self._consent(new.strip()))
+            self._fill_list()
             self.open_meeting(self._meeting["id"])
 
     def _copy_summary(self) -> None:
@@ -684,6 +863,8 @@ class MeetingsPage(QScrollArea):
             self._start_file(path)
 
     def _start_file(self, path: str) -> None:
+        self.open_meeting(None)
+        self.status.show()
         err = self.ctl.transcribe_file(path)
         if err:
             self.status.setText(err)
@@ -696,8 +877,8 @@ class MeetingsPage(QScrollArea):
             self.file_btn.setText("Transcribe a file…")
             if msg.startswith("done:"):
                 self.status.setText("File transcribed.")
-                self._viewing = msg[5:]
                 self.refresh()
+                self.open_meeting(msg[5:])
             else:
                 self.status.setText(msg[6:])
             return

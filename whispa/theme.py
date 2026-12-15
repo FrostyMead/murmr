@@ -128,6 +128,11 @@ QFrame#entryRow {{ background: transparent; border: none; border-top: 1px solid 
 QPushButton {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px;
     padding: 6px 14px; font-weight: 600; min-height: 18px; }}
 QPushButton:hover {{ background: {p.surface_hover}; }}
+QPushButton#category {{ background: transparent; color: {p.muted}; padding: 6px 11px;
+                         border: 1px solid transparent; border-radius: 7px; }}
+QPushButton#category:hover {{ background: {p.surface_hover}; color: {p.text}; }}
+QPushButton#category:checked {{ background: {p.surface_hover}; color: {p.accent}; font-weight: 600; }}
+QPushButton#category:focus {{ border-color: {p.keycap_border}; }}
 QPushButton:focus {{ border-color: {p.accent}; }}
 QPushButton:disabled {{ color: {p.faint}; }}
 QPushButton#menu {{ padding: 0; background: transparent; border: 1px solid transparent; border-radius: 6px; }}

@@ -221,7 +221,7 @@ def tidy(text: str) -> str:
 
 def process(text: str, *, fillers: bool = True, commands: bool = True,
             replacements: dict[str, str] | None = None, terms: list[str] | None = None,
-            smart: bool = False) -> str:
+            smart: bool = False, self_corrections: bool = False) -> str:
     text = text.strip()
     if fillers:
         text = remove_fillers(text)
@@ -232,6 +232,10 @@ def process(text: str, *, fillers: bool = True, commands: bool = True,
         from .formatting import smart_format
 
         text = smart_format(text)
+    if self_corrections:
+        from .revisions import resolve_revisions
+
+        text = resolve_revisions(text)
     if replacements:
         text = apply_replacements(text, replacements)
     if terms:

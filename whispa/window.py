@@ -883,13 +883,14 @@ class SettingsPage(QScrollArea):
 
         # Writing
         sec = _section(lay, "Writing")
-        sec.addWidget(self._switch_row("remove_fillers", "Remove filler words",
-                                       "Drops um, uh, hmm.", first=True))
+        sec.addWidget(self._switch_row("self_corrections", "Quick corrections",
+                                       "“Tuesday, no wait, Wednesday” becomes “Wednesday”. "
+                                       "Works offline in every mode except Exact.", first=True))
+        sec.addWidget(self._switch_row("remove_fillers", "Remove filler words", "Skip “um”, “uh” and “hmm”."))
         sec.addWidget(self._switch_row("voice_commands", "Voice commands",
                                        "Say “new line”, “new paragraph” or “scratch that”."))
         sec.addWidget(self._switch_row("smart_formatting", "Smart formatting",
-                                       "“Version four point zero point three” becomes “Version 4.0.3”. "
-                                       "Also formats email addresses, money, times and percentages."))
+                                       "Format versions (4.0.3), email addresses, prices, times and percentages."))
         sec.addWidget(self._switch_row("append_space", "Add a space after each dictation", ""))
         self.no_field = QComboBox()
         self.no_field.addItem("Show a copy card", "popup")
@@ -899,9 +900,8 @@ class SettingsPage(QScrollArea):
             lambda: self._set("no_text_field", self.no_field.currentData()))
         sec.addWidget(setting_row("When no text field is selected", "", self.no_field))
         sec.addWidget(self._switch_row(
-            "insert_original", "Insert into the field I started in",
-            "Switched to another window while Murmr was still writing? It goes back to the field "
-            "where you started. If that field is gone, the text is shown to copy instead."))
+            "insert_original", "Paste where I started",
+            "Return to the original text field if I switch windows."))
 
         # Styles
         from .styles import CATEGORIES, CATEGORY_LABELS, STYLE_LABELS
@@ -910,40 +910,48 @@ class SettingsPage(QScrollArea):
         from .styles import MODE_CYCLE, mode_name
 
         self.mode_box = QComboBox()
+        self.mode_box.setAccessibleName("Dictation mode")
         for mode in MODE_CYCLE:
-            self.mode_box.addItem("Automatic · per app, below" if mode == "auto" else
-                                  STYLE_LABELS.get(mode, mode_name(mode)), mode)
+            self.mode_box.addItem(mode_name(mode), mode)
+            self.mode_box.setItemData(self.mode_box.count() - 1, STYLE_LABELS.get(mode, "Choose by app"),
+                                      Qt.ItemDataRole.ToolTipRole)
         self.mode_box.setCurrentIndex(max(0, self.mode_box.findData(cfg.mode)))
-        self.mode_box.currentIndexChanged.connect(
-            lambda: self.ctl.set_mode(self.mode_box.currentData(), announce=False)
-            if hasattr(self.ctl, "set_mode") else self._set("mode", self.mode_box.currentData()))
-        sec.addWidget(setting_row("Dictation mode", "Automatic picks the style for the kind of app "
-                                  "you're in. Pick one to use it everywhere (also from the tray menu "
-                                  "or the Switch mode shortcut).", self.mode_box, first=True))
-        intro = Label("How your words come out depends on where you're typing. Exact skips the "
-                       "AI clean-up, so prompts and commands are never reworded.")
-        intro.setObjectName("muted")
-        intro.setWordWrap(True)
-        intro.setContentsMargins(0, 12, 0, 4)
-        sec.addWidget(intro)
+        self.mode_box.currentIndexChanged.connect(self._choose_mode)
+        mode_row = setting_row("Writing style", "", self.mode_box, first=True)
+        self.mode_hint = Label()
+        self.mode_hint.setObjectName("muted")
+        self.mode_hint.setWordWrap(True)
+        mode_row.layout().itemAt(0).widget().layout().addWidget(self.mode_hint)
+        sec.addWidget(mode_row)
+        self.by_app = QPushButton("Edit app styles")
+        self.by_app.setCheckable(True)
+        self.by_app.setObjectName("link")
+        self.by_app.toggled.connect(self._show_mode_options)
+        mode_row.layout().itemAt(0).widget().layout().addWidget(self.by_app, 0, Qt.AlignmentFlag.AlignLeft)
+        self.style_rows = []
         self.style_boxes: dict[str, QComboBox] = {}
         for cat in CATEGORIES:
             box = QComboBox()
             for style, label in STYLE_LABELS.items():
-                box.addItem(label, style)
+                box.addItem(mode_name(style), style)
+                box.setItemData(box.count() - 1, label, Qt.ItemDataRole.ToolTipRole)
             box.setCurrentIndex(max(0, box.findData(cfg.styles.get(cat))))
             box.currentIndexChanged.connect(
                 lambda _i, c=cat, b=box: self._set("styles", {c: b.currentData()}))
             title, desc = CATEGORY_LABELS[cat]
-            sec.addWidget(setting_row(title, desc, box))
+            box.setAccessibleName(title)
+            box.currentIndexChanged.connect(self._show_mode_options)
+            self.style_rows.append(setting_row(title, desc, box))
+            sec.addWidget(self.style_rows[-1])
             self.style_boxes[cat] = box
         self.custom_prompt = QLineEdit(cfg.custom_mode_prompt)
         self.custom_prompt.setPlaceholderText("e.g. Write in British English and keep it short")
         self.custom_prompt.setMinimumWidth(240)
         self.custom_prompt.editingFinished.connect(
             lambda: self._set("custom_mode_prompt", self.custom_prompt.text().strip()))
-        sec.addWidget(setting_row("Custom instructions", "What the Custom mode tells the local AI "
-                                  "to do with your dictation.", self.custom_prompt))
+        self.prompt_row = setting_row("Custom instructions", "Tell the local AI how to write.",
+                                      self.custom_prompt)
+        sec.addWidget(self.prompt_row)
         self.language = QComboBox()
         for lang in OUTPUT_LANGUAGES:
             self.language.addItem(lang or "As spoken", lang)
@@ -952,9 +960,9 @@ class SettingsPage(QScrollArea):
         self.language.setCurrentIndex(max(0, self.language.findData(cfg.output_language)))
         self.language.currentIndexChanged.connect(
             lambda: self._set("output_language", self.language.currentData()))
-        sec.addWidget(setting_row("Write in", "Speak in one language and Murmr writes in another, "
-                                  "with the local AI (on this computer). Exact mode is never "
-                                  "translated.", self.language))
+        self.language_row = setting_row("Write in", "Translation needs local AI and skips Exact mode.",
+                                        self.language)
+        sec.addWidget(self.language_row)
 
         # Smart features
         sec = _section(lay, "Smart features")
@@ -971,9 +979,8 @@ class SettingsPage(QScrollArea):
         self.llm_row_desc.setWordWrap(True)
         llm_row = setting_row(
             "AI clean-up",
-            "Fixes self-corrections (“Tuesday, no wait, Wednesday”), stumbles, lists and grammar "
-            "with a local AI model. “Only when needed” runs it just on dictations that look like "
-            "they need it, so the rest stay instant.", self.llm_mode, first=True)
+            "Use a local model for grammar, lists and more complex corrections.",
+            self.llm_mode, first=True)
         llm_row.layout().itemAt(0).widget().layout().addWidget(self.llm_row_desc)
         self.llm_row = llm_row
         sec.addWidget(llm_row)
@@ -1009,16 +1016,11 @@ class SettingsPage(QScrollArea):
         sec.addWidget(self.ai_row)
         sec.addWidget(self._switch_row(
             "computer_commands", "Computer commands",
-            "In Command Mode, say “open Spotify”, “switch to Chrome”, “open Downloads”, "
-            "“open youtube.com” or “volume down”. Only these: nothing is ever deleted or sent. "
-            "Works without the local AI."))
+            "Say “open Spotify” or “volume down” in Command Mode. Works offline."))
         sec.addWidget(self._switch_row("learn_from_edits", "Learn from my corrections",
                                        "After pasting, notice when you fix a word and remember it."))
         sec.addWidget(self._switch_row("screen_context", "Spell names from the screen",
-                                       "When you start talking, Murmr looks at the names in the "
-                                       "window you're typing into (an email thread, a chat), so "
-                                       "they come out spelled the same way. Read on this computer "
-                                       "only, never saved."))
+                                       "Use names in the active window. They stay on this computer and aren’t saved."))
 
         # Your voice: opt-ins, exclusions, what's stored, delete everything (privacy.py)
         # History (history.py)
@@ -1157,6 +1159,7 @@ class SettingsPage(QScrollArea):
             lambda: self._set("pill_anchor", self.pill_pos.currentData()))
         sec.addWidget(setting_row("Pill position", "Or just drag the pill. It snaps to the nearest "
                                   "corner or edge.", self.pill_pos))
+        sec = _section(lay, "Recognition")
         self.device = QComboBox()
         for label, value in (("Automatic", "auto"), ("NVIDIA GPU (CUDA)", "cuda"),
                              ("GPU (DirectML)", "directml"), ("CPU", "cpu")):
@@ -1189,10 +1192,8 @@ class SettingsPage(QScrollArea):
                                        else 1 if is_whisper(cfg.model) else 0)
         self.languages.currentIndexChanged.connect(self._languages_changed)
         languages_row = setting_row(
-            "Languages you speak", "European languages use Parakeet, the fastest. For Chinese, "
-            "Japanese, Korean and about 90 more, Murmr uses Whisper, which works out the "
-            "language by itself: about 2 s per dictation and a 250 MB download, or the most "
-            "accurate one at about 5 s and 1.1 GB.", self.languages)
+            "Languages you speak", "Parakeet covers European languages. Whisper adds more languages "
+            "and takes longer.", self.languages)
         if hasattr(ctl, "set_speech_languages"):
             sec.addWidget(languages_row)
         if hasattr(ctl, "speech_info"):
@@ -1273,7 +1274,8 @@ class SettingsPage(QScrollArea):
         lay.addWidget(self.status)
         lay.addWidget(about_host)
         lay.addStretch(1)
-        self._add_jump_links(lay)
+        self._add_categories(lay)
+        self._show_mode_options()
 
     def set_microphones(self, options) -> None:
         from PySide6.QtCore import QSignalBlocker
@@ -1342,66 +1344,140 @@ class SettingsPage(QScrollArea):
                 self._model_note_hold = text  # keep "ready: ..., 0.3 s" until the next refresh
                 self.refresh()
 
-    def _add_jump_links(self, lay: QVBoxLayout) -> None:
-        """Search and section navigation share one toolbar."""
+    def _choose_mode(self):
+        mode = self.mode_box.currentData()
+        if hasattr(self.ctl, "set_mode"):
+            self.ctl.set_mode(mode, announce=False)
+        else:
+            self._set("mode", mode)
+        self._show_mode_options()
+
+    def _show_mode_options(self):
+        from .styles import AI_ALWAYS, mode_name
+
+        mode = self.mode_box.currentData()
+        auto = mode == "auto"
+        searching = bool(self.find_setting.text().strip())
+        expanded = auto and (self.by_app.isChecked() or searching)
+        self.by_app.setVisible(auto and not searching)
+        self.by_app.setText("Hide app styles" if expanded else "Edit app styles")
+        for row in self.style_rows:
+            row.setVisible(expanded)
+        chosen = {b.currentData() for b in self.style_boxes.values()} if auto else {mode}
+        self.prompt_row.setVisible("custom" in chosen)
+        self.language_row.setVisible(mode != "exact")
+        if auto:
+            apps = ("Chats", "Email", "Code", "Other")
+            hint = "   ·   ".join(f"{app} → {mode_name(b.currentData())}"
+                                 for app, b in zip(apps, self.style_boxes.values()))
+        else:
+            hint = {
+                "formal": "Use full sentences with punctuation in every app.",
+                "casual": "Write like a message. Skip the final full stop on short replies.",
+                "email": "Separate your greeting, paragraphs and sign-off.",
+                "technical": "Preserve code, commands and file names.",
+                "exact": "Skip AI, translation and spoken revisions. Formatting rules still apply.",
+                "notes": "Turn your points into a bulleted list.",
+                "custom": "Use your instructions in every app.",
+            }.get(mode, "")
+            if mode in AI_ALWAYS and (
+                    self.llm_row.isHidden() or self.llm_mode.currentData() == "off"):
+                hint += " Enable local AI in Speech to use this style."
+        self.mode_hint.setText(hint)
+
+    _CATEGORIES = {
+        "Dictation": ("Dictation modes", "Writing"),
+        "Shortcuts": ("Shortcuts", "Read aloud"),
+        "Speech": ("Microphone", "Recognition", "Smart features", "Speech model"),
+        "Privacy": ("Permissions", "History", "Your voice", "Sync"),
+        "App": ("App", "Updates"),
+    }
+
+    def _add_categories(self, lay: QVBoxLayout) -> None:
         self.find_setting = QLineEdit()
         self.find_setting.setObjectName("search")
-        self.find_setting.setPlaceholderText("Search settings")
-        self.find_setting.setAccessibleName("Search settings")
+        self.find_setting.setPlaceholderText("Search all settings")
+        self.find_setting.setAccessibleName("Search all settings")
         self.find_setting.setClearButtonEnabled(True)
+        self.find_setting.setFixedWidth(220)
         self.search_icon = self.find_setting.addAction(glyph("search", theme.current().faint),
                                                         QLineEdit.ActionPosition.LeadingPosition)
         self.search_icon.triggered.connect(self.find_setting.setFocus)
-        self.jump = jump = QPushButton("Go to section")
-        jump.setCursor(Qt.CursorShape.PointingHandCursor)
-        menu = QMenu(jump)
-        jump.setMenu(menu)
-        self._sections = []
-        for i in range(lay.count() - 1):
-            title = lay.itemAt(i).widget()
-            if not title or title.objectName() != "h2":
-                continue
-            group = lay.itemAt(i + 1).widget()
-            if group:
-                item = menu.addAction(title.text())
-                item.triggered.connect(lambda checked=False, w=title: self._scroll_to(w))
-                self._sections.append((title, group, item))
-        bar = QHBoxLayout()
-        bar.setSpacing(10)
-        bar.addWidget(self.find_setting, 1)
-        bar.addWidget(jump)
+        header = QHBoxLayout()
+        header.addWidget(lay.takeAt(0).widget(), 1)
+        header.addWidget(self.find_setting)
+        lay.insertLayout(0, header)
+        self.tabs = QButtonGroup(self)
+        self.tab_bar = QWidget()
+        tabs = FlowLayout(self.tab_bar, spacing=4)
+        for name in self._CATEGORIES:
+            button = QPushButton(name)
+            button.setObjectName("category")
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.tabs.addButton(button)
+            tabs.addWidget(button)
+            button.setChecked(name == "Dictation")
+        self.tabs.buttonClicked.connect(lambda _: self._filter_settings(""))
+        lay.insertWidget(1, self.tab_bar)
         self.no_settings = Label("No matching settings")
         self.no_settings.setObjectName("muted")
-        self.no_settings.hide()
-        lay.insertLayout(1, bar)
         lay.insertWidget(2, self.no_settings)
+        # Keep the same controls alive when switching tabs or searching across them.
+        groups = {}
+        for i in range(lay.count() - 1):
+            title = lay.itemAt(i).widget()
+            if title and title.objectName() == "h2":
+                groups[title.text()] = title, lay.itemAt(i + 1).widget()
+        self._sections = []
+        for category, names in self._CATEGORIES.items():
+            for name in names:
+                if name in groups:
+                    title, group = groups[name]
+                    for offset, item in enumerate((title, group)):
+                        lay.removeWidget(item)
+                        lay.insertWidget(3 + 2 * len(self._sections) + offset, item)
+                    self._sections.append((title, group, category))
         self.find_setting.textChanged.connect(self._filter_settings)
+        self._filter_settings("")
 
     def _filter_settings(self, query: str):
-        words = query.lower().split()
+        words = query.casefold().split()
+        category = self.tabs.checkedButton().text()
+        self.tab_bar.setVisible(not words)
+        self._show_mode_options()
         any_match = False
-        for title, group, button in self._sections:
-            text = " ".join([title.text()] + [lab.text() for lab in group.findChildren(QLabel)]).lower()
-            match = all(word in text for word in words)
-            for w in (title, group, button):
-                w.setVisible(match)
+        for title, group, tab in self._sections:
+            match = tab == category
+            if words:
+                text = " ".join([title.text(), tab] + [lab.text() for lab in group.findChildren(QLabel)])
+                if title.text() == "Dictation modes":
+                    text += " automatic custom styles modes message email formal notes technical exact"
+                match = all(word in text.casefold() for word in words)
+            title.setVisible(match)
+            group.setVisible(match)
             any_match |= match
-        self.jump.setEnabled(any_match)
-        self.status.setVisible(not words)
-        self.about_host.setVisible(not words)
-        self.no_settings.setVisible(not any_match)
+        about = category == "App" if not words else all(
+            word in "restart report problem welcome guide data folder version" for word in words)
+        self.status.setVisible(about)
+        self.about_host.setVisible(about)
+        self.no_settings.setVisible(not (any_match or about))
         self.verticalScrollBar().setValue(0)
 
     def show_section(self, title: str) -> None:
-        """Scroll to a section ("Updates", "Speech model"...), once the page is laid out."""
+        """Open the right category for links from the tray or other pages."""
         self.find_setting.clear()
-        heads = [h for h in self.widget().findChildren(QLabel, "h2") if h.text() == title]
-        if heads:
-            QTimer.singleShot(120, self, lambda: self._scroll_to(heads[0]))
+        for heading, _, tab in self._sections:
+            if heading.text() == title:
+                next(b for b in self.tabs.buttons() if b.text() == tab).click()
+                QTimer.singleShot(120, self, lambda: self._scroll_to(heading))
+                return
 
     def _scroll_to(self, w: QWidget) -> None:
         from PySide6.QtCore import QEasingCurve, QPropertyAnimation
 
+        if w.isHidden():
+            return
         bar = self.verticalScrollBar()
         anim = QPropertyAnimation(bar, b"value", self)
         anim.setDuration(260)
@@ -1567,6 +1643,7 @@ class SettingsPage(QScrollArea):
         self.mode_box.blockSignals(True)
         self.mode_box.setCurrentIndex(max(0, self.mode_box.findData(mode)))
         self.mode_box.blockSignals(False)
+        self._show_mode_options()
 
     def _delete_history(self) -> None:
         from PySide6.QtWidgets import QMessageBox
@@ -1631,6 +1708,7 @@ class SettingsPage(QScrollArea):
         # Command Mode needs the local AI, except for computer commands ("open Spotify")
         self.command_row.setVisible(ai or self.ctl.cfg.computer_commands)
         self.llm_row.setVisible(ai)
+        self._show_mode_options()
         self.ai_row.setVisible(not ai or bool(self.ai_note.text()))
         if hasattr(self.ctl, "refresh_capabilities"):
             self.ctl.refresh_capabilities()
@@ -1644,7 +1722,7 @@ class SettingsPage(QScrollArea):
     def show_llm_status(self, ai: bool | None = None) -> None:
         """The local AI line (the app checks it in the background and calls this again)."""
         if ai is None:
-            ai = self.llm_row.isVisibleTo(self)
+            ai = not self.llm_row.isHidden()
         ok, text = self.ctl.llm_status() if ai else (False, "")
         self.llm_row_desc.setText(text)
         self.llm_row_desc.setObjectName("ok" if ok else "faint")
@@ -1844,6 +1922,14 @@ class MainWindow(QWidget):
             field = self.settings.find_setting
         elif self.pages.currentWidget() is self.home:
             field = self.home.search
+        elif self.pages.currentWidget() is self.meetings:
+            field = self.meetings.find_line if self.meetings.detail_card.isVisible() else self.meetings.search
+            if not field.isVisible():
+                return
+            self.meetings.ensureWidgetVisible(field)
+            field.setFocus()
+            field.selectAll()
+            return
         else:
             return
         self.pages.currentWidget().verticalScrollBar().setValue(0)

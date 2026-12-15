@@ -105,6 +105,45 @@ def test_store_roundtrip(tmp_path):
     assert store.list() == []
 
 
+def test_edits_survive_summary_races_and_deletion(tmp_path):
+    from types import SimpleNamespace
+    from whispa.app import MurmrApp
+
+    store = MeetingStore(tmp_path)
+    ctl = SimpleNamespace(meeting_store=lambda: store)
+    mid = store.save({"title": "Original", "summary": "Old", "lines": [
+        {"t": 0, "who": "Sam", "text": "Thursday"}]})
+    original = store.load(mid)
+    assert MurmrApp.rename_meeting(ctl, mid, "Design review")
+    assert store.edit_line(mid, 0, "Thursday", "Friday")
+    assert not store.edit_line(mid, 0, "Thursday", "Monday")
+    store.save_summary(original, title="Late result", summary="Thursday")
+    current = store.load(mid)
+    assert current["summary_stale"] and current["summary"] == "Old"
+    assert current["lines"][0]["edited"] and current["lines"][0]["text"] == "Friday"
+    store.save_summary(current, title="AI title", summary="Friday", summary_error="")
+    assert store.load(mid)["title"] == "Design review"
+    assert not store.load(mid)["summary_stale"]
+    store.delete(mid)
+    assert not store.edit_line(mid, 0, "Friday", "Wednesday")
+    assert store.load(mid) is None
+
+
+def test_meeting_uses_saved_spellings_without_executing_commands(tmp_path):
+    from types import SimpleNamespace
+    from whispa.app import MurmrApp
+    from whispa.config import Config
+    from whispa.learn import Dictionary
+
+    dictionary = Dictionary(tmp_path / "words")
+    dictionary.set_correction("murmur app", "Murmr app")
+    raw = "Try murmur app version four point zero point three. Scratch that. New line."
+    ctl = SimpleNamespace(dictionary=dictionary, cfg=Config(),
+                          transcriber=SimpleNamespace(transcribe_background=lambda *args: raw))
+    assert MurmrApp._transcribe_meeting(ctl, None, 16000) == (
+        "Try Murmr app version 4.0.3. Scratch that. New line.")
+
+
 def test_summary_parsing_and_chunking():
     title, body = parse_summary("Title: **Q3 budget review**\n## Summary\n- Spend is down\n## Decisions\nNone.")
     assert title == "Q3 budget review" and body.startswith("## Summary")

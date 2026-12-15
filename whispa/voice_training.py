@@ -102,7 +102,7 @@ def precheck(audio: np.ndarray, sr: int) -> Verdict | None:
                               "sentence.", 1.0)
     if loudest_rms(audio, sr) < SILENCE_RMS:
         return Verdict(False, "The microphone didn't pick anything up. Check the input device "
-                              "in Settings → Microphone.", 1.0)
+                              "in Settings → Speech → Microphone.", 1.0)
     return None
 
 
@@ -581,7 +581,7 @@ class VoiceTrainingPage(QScrollArea):
         for control in (self.record, self.skip, self.hint):
             control.setVisible(enabled)
         if not enabled:
-            self.sentence.setText("Choose how Murmr can use recordings in Settings → Your voice before you start.")
+            self.sentence.setText("Choose how Murmr can use recordings in Settings → Privacy → Your voice before you start.")
             self.sentence.setStyleSheet("font-size: 15px;")
             self.tag.setVisible(False)
             self.record.setEnabled(False)

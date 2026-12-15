@@ -122,6 +122,7 @@ class Config:
     max_duration_s: int = 600
     # Text
     remove_fillers: bool = True
+    self_corrections: bool = True  # clear spoken revisions, even without a local AI
     smart_formatting: bool = True  # emails, websites, $, %, times written properly
     voice_commands: bool = True
     append_space: bool = True

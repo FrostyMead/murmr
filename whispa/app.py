@@ -345,9 +345,9 @@ class MurmrApp:
         if blocker:
             return blocker
         if kind == "voice" and not self.cfg.voice_clone:
-            return "Switch on Settings > Your voice > Create a voice that sounds like me first."
+            return "Switch on Settings > Privacy > Your voice > Create a voice that sounds like me first."
         if kind == "recognition" and not self.cfg.save_training_audio:
-            return "Switch on Settings > Your voice > Improve recognition with my voice first."
+            return "Switch on Settings > Privacy > Your voice > Improve recognition with my voice first."
         threading.Thread(target=self._free_gpu_for_training, name="free-gpu", daemon=True).start()
         job = Job(kind, on_change=lambda j: self.bridge.tuning_changed.emit(j.kind), hours=hours,
                   include_unedited=bool(self.cfg.train_on_unedited))
@@ -410,7 +410,7 @@ class MurmrApp:
                            if new else "Tuning finished, but the result wasn't better than the "
                            "standard model, so it wasn't installed.")
                 else:
-                    msg = "A new round of your voice is ready: try it in Settings > Read aloud."
+                    msg = "A new round of your voice is ready: try it in Settings > Shortcuts > Read aloud."
                 self.tray.showMessage("Murmr training finished", msg, tray_icon(), 8000)
         vt = getattr(self.window, "voice_training", None) if self.window is not None else None
         if vt is not None and vt.tuning is not None:
@@ -515,7 +515,7 @@ class MurmrApp:
                 log.info("Apple's on-device model still passes after the macOS update")
             else:
                 log.warning("Apple's on-device model no longer passes: %s", why)
-                self.bridge.notice.emit("Apple's AI model changed with macOS: Settings > AI model "
+                self.bridge.notice.emit("Apple's AI model changed with macOS: Settings > Speech > AI model "
                                         "> Check again", True)
 
         threading.Thread(target=work, name="apple-recheck", daemon=True).start()
@@ -704,7 +704,7 @@ class MurmrApp:
         if mode == "command" and not self.polisher.reachable() and not self.cfg.computer_commands:
             self.sm.reset()
             self.sounds.play("error")
-            self.overlay.flash("Command Mode needs the local AI: Settings > Smart features",
+            self.overlay.flash("Command Mode needs the local AI: Settings > Speech > Smart features",
                                error=True, seconds=3)
             return
         if getattr(self.recorder, "wedged", False):  # opening would hang too
@@ -968,7 +968,7 @@ class MurmrApp:
 
             if macperms.status().get("microphone") is False:
                 return "Microphone not allowed: System Settings > Privacy > Microphone"
-        return "Microphone unavailable: pick one in Settings > Microphone"
+        return "Microphone unavailable: pick one in Settings > Speech > Microphone"
 
     @staticmethod
     def _capture_start_focus(target: dict) -> None:
@@ -1203,7 +1203,7 @@ class MurmrApp:
                     self.bridge.done.emit(said)
                     return
                 if not self.polisher.reachable():
-                    self.bridge.failed.emit("That needs the local AI: Settings > Smart features")
+                    self.bridge.failed.emit("That needs the local AI: Settings > Speech > Smart features")
                     return
             self.hotkeys.wait_for_modifiers_released()
             self._focus = f = focus.inspect()
@@ -1571,6 +1571,16 @@ class MurmrApp:
             caps.append(SystemCapture())
         return caps
 
+    def _transcribe_meeting(self, audio, sr: int) -> str:
+        """Use saved spellings for calls and files. Spoken commands stay in the transcript."""
+        raw = self.transcriber.transcribe_background(audio, sr)
+        if not raw:
+            return raw
+        terms, corrections = self.dictionary.snapshot()
+        return textproc.process(raw, fillers=False, commands=False, terms=terms,
+                                replacements={**corrections, **self.cfg.replacements},
+                                smart=self.cfg.smart_formatting)
+
     def _start_session(self, keep: bool) -> str | None:
         from .meetings import MeetingSession
 
@@ -1583,7 +1593,7 @@ class MurmrApp:
             from .speakers import Embedder
 
             self._embedder = Embedder()
-        session = MeetingSession(caps, self.transcriber.transcribe_background, keep=keep, embedder=self._embedder,
+        session = MeetingSession(caps, self._transcribe_meeting, keep=keep, embedder=self._embedder,
                                  profile_dir=config_mod.config_dir() / "training",
                                  room=self.cfg.meeting_room,
                                  people=self.people_store().known() if self.cfg.remember_voices else None)
@@ -1676,6 +1686,13 @@ class MurmrApp:
     def meeting(self, meeting_id: str) -> dict | None:
         return self.meeting_store().load(meeting_id)
 
+    def rename_meeting(self, mid: str, title: str) -> bool:
+        return bool(title.strip()) and self.meeting_store().update(
+            mid, lambda m: m.update(title=title.strip(), title_edited=True))
+
+    def edit_meeting_line(self, mid: str, index: int, original: str, text: str) -> bool:
+        return self.meeting_store().edit_line(mid, index, original, text)
+
     def delete_meeting(self, meeting_id: str) -> None:
         self.meeting_store().delete(meeting_id)
 
@@ -1765,9 +1782,8 @@ class MurmrApp:
 
     def _on_meeting_changed(self, mid: str) -> None:
         if self.window is not None and hasattr(self.window, "meetings"):
-            self.window.meetings.show_summary_progress(mid)
             if self.window.pages.currentWidget() is self.window.meetings:
-                self.window.meetings.refresh()
+                self.window.meetings.show_summary_progress(mid)
         state = self._summary_state.get(mid)
         if mid and not state:
             m = self.meeting_store().load(mid)
@@ -1805,7 +1821,7 @@ class MurmrApp:
 
                     self._embedder = Embedder()
                 lines = filetrans.transcribe_file(
-                    p, self.transcriber.transcribe_background, cancel=cancel, embedder=self._embedder,
+                    p, self._transcribe_meeting, cancel=cancel, embedder=self._embedder,
                     progress=lambda f, msg: self.bridge.file_progress.emit(f"{p.name}: {msg}", f))
                 if not lines:
                     self.bridge.file_progress.emit("error:No speech found in that file", -1.0)
@@ -2426,7 +2442,7 @@ class MurmrApp:
         if kind == "received" and info.get("kind") == "models":
             self._tray_click = (2, "Speech model")
             self.tray.showMessage("Speech model from " + info.get("from", "your other computer"),
-                                  "A model tuned to your voice arrived. Switch to it in Settings > "
+                                  "A model tuned to your voice arrived. Switch to it in Settings > Speech > "
                                   "Speech model.", tray_icon(), 10000)
             if self.window is not None and not self.window.isVisible() and \
                     getattr(self.window.settings, "speech_model", None) is None:

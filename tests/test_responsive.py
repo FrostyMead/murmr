@@ -72,9 +72,11 @@ def test_settings_search_and_device_refresh(window):
     assert "Shortcuts" in results and "Updates" not in results
     settings.find_setting.setText("nonexistent setting")
     assert settings.no_settings.isVisible()
-    assert not settings.jump.isEnabled()
+    assert not settings.tab_bar.isVisible()
     settings.find_setting.clear()
-    assert not settings.no_settings.isVisible() and settings.jump.isEnabled()
+    assert not settings.no_settings.isVisible() and settings.tab_bar.isVisible()
+    assert settings.tabs.checkedButton().text() == "Dictation"
+    assert not settings.hotkey.isVisible() and not settings.mic.isVisible()
     settings.ctl.cfg.input_device = "usb"
     changes = []
     settings.mic.currentIndexChanged.connect(changes.append)
@@ -123,7 +125,70 @@ def test_settings_jumps_to_updates(window):
     w.settings.show_section("Updates")
     settle(app, 60)
     bar = w.settings.verticalScrollBar()
-    assert bar.value() > bar.maximum() // 2
+    assert w.settings.tabs.checkedButton().text() == "App"
+    assert w.settings.update_title.isVisible() and bar.value() > 0
+
+
+def test_modes_reveal_only_applicable_controls(window):
+    app, w = window
+    s = w.settings
+    w.show_page(w.pages.indexOf(s))
+    assert not s.style_boxes["chat"].isVisible()
+    s.by_app.click()
+    assert s.style_boxes["chat"].isVisible() and not s.custom_prompt.isVisible()
+    s.sync_mode("exact")
+    assert not s.style_boxes["chat"].isVisible() and not s.language.isVisible()
+    assert "Skip AI" in s.mode_hint.text()
+    s.sync_mode("custom")
+    assert s.custom_prompt.isVisible()
+    w.resize(520, 600)
+    for tab in s.tabs.buttons():
+        tab.click()
+        settle(app, 3)
+        assert s.widget().layout().minimumSize().width() <= s.viewport().width(), tab.text()
+    s.find_setting.setText("microphone")
+    assert s.mic.isVisible()
+    s.find_setting.clear()
+    assert s.tabs.checkedButton().text() == "App" and not s.mic.isVisible()
+
+
+def test_meetings_search_and_correct_saved_transcript(window, tmp_path, monkeypatch):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtWidgets import QInputDialog
+    from whispa.meetings import MeetingStore
+
+    app, w = window
+    store = MeetingStore(tmp_path)
+    mid = store.save(dict(started=12, title="Review", duration=80, summary="Old notes",
+                          lines=[dict(t=0, who="Sam", text="Hello."),
+                                 dict(t=6, who="You", text="Prototype one. Prototype two.")]))
+    w.ctl.meetings = store.list
+    w.ctl.meeting = store.load
+    w.ctl.edit_meeting_line = store.edit_line
+    page = w.meetings
+    w.resize(520, 620)
+    w.show_page(w.pages.indexOf(page))
+    assert not page.inputs.isVisible()
+    page.options.click()
+    assert page.mic_sw.isVisible()
+    page.search.setText("PROTOTYPE")
+    assert page.list.count() == 1
+    page.open_meeting(mid)
+    settle(app, 5)
+    assert page.widget().layout().minimumSize().width() <= page.viewport().width()
+    assert page.detail_card.isVisible() and not page.setup_card.isVisible()
+    assert page.transcript_view.textCursor().selectedText() == "Prototype"
+    pos = page.transcript_view.textCursor().position()
+    page.next_btn.click()
+    assert page.transcript_view.textCursor().position() > pos
+    page.next_btn.click()
+    assert page.transcript_view.textCursor().position() == pos
+    monkeypatch.setattr(QInputDialog, "getMultiLineText", lambda *args: ("Version 4.0.3.", True))
+    page.transcript_view.anchorClicked.emit(QUrl("line:1"))
+    assert store.load(mid)["lines"][1]["text"] == "Version 4.0.3."
+    assert page.notice.isVisible() and "earlier" in page.notice.text()
+    page.open_meeting(None)
+    assert page.search.isVisible() and not page.detail_card.isVisible()
 
 
 def test_destroyed_settings_cancels_pending_scroll(window):
