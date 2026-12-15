@@ -14,6 +14,9 @@ with simulated audio or [see the window in dark mode](docs/home-dark.png).
 
 ![Dictations with example history](docs/home.png)
 
+[See writing styles, the animated sidebar and meeting search](docs/settings-and-meetings.mp4)
+with simulated audio and sample notes.
+
 | Settings | Dictionary |
 |---|---|
 | ![Settings](docs/settings.png) | ![Dictionary](docs/dictionary.png) |
@@ -82,7 +85,7 @@ data and settings. On the Mac, allow Murmr once more in Privacy & Security after
 Murmr checks GitHub every few hours, downloads a new version in the background and restarts
 into it when you've been away for 10 minutes (no typing, nothing being dictated or read, window
 closed); the restart takes a few seconds. Afterwards a notification lists **what's new**, also
-shown in Settings → Updates. Prefer to choose the moment? Switch off **Install updates
+shown in Settings → App → Updates. Prefer to choose the moment? Switch off **Install updates
 automatically** and use **Update now**. New packages are installed only if the dependency list
 changed. You only get versions whose tests passed on Windows and macOS
 ([CI](.github/workflows/ci.yml)). If an update doesn't start, the next launch goes back to the previous
@@ -111,23 +114,21 @@ icon for hands-free dictation, recent transcripts, settings, restart and quit.
 
 - **Dictations** groups your history by day. Search by text or app name, copy a dictation
   directly, or open **•••** to paste it again or delete it. Press **Ctrl+F** (**⌘F** on Mac)
-  to search in Dictations or Settings.
+  to search in Dictations, Settings or Meetings.
 - **Dictionary**: your words and learned corrections. Add or remove entries.
 - **Voice training**: read sentences aloud to build a dataset for tuning the speech model to
   your voice (see [Tune the speech model to your voice](#tune-the-speech-model-to-your-voice)).
-- **Settings** (changes apply immediately): record a new push-to-talk shortcut or hands-free key
-  by pressing it, pick a microphone, filler removal / voice commands, what happens with no text
-  field, AI clean-up status, learning, voice samples, launch at login, sounds, idle pill, and
-  GPU/CPU.
+- **Settings** opens on Dictation. Pick a writing style there, use Speech for your microphone
+  and local AI, and open Privacy to manage history, voice data and sync. Search covers every tab.
 
 Launch at login starts Murmr quietly in the tray (`--background`).
 
 The first time Murmr starts, a short **welcome guide** walks through permissions (macOS), the
-microphone, trying the shortcut, and optional extras (local AI, launch at login). Settings →
+microphone, trying the shortcut, and optional extras (local AI, launch at login). Settings → App →
 **Welcome guide** shows it again.
 
 ### Sync between your computers
-Settings → **Sync**: switch it on on both computers, click **Pair a computer** on each, show a
+Settings → Privacy → **Sync**: switch it on on both computers, click **Pair a computer** on each, show a
 code on one and type it on the other. From then on your Dictionary (words, corrections,
 snippets) stays the same on both, and a speech model tuned on the PC is copied to the Mac
 (optional; read-aloud voices made from your recordings too, off by default).
@@ -152,7 +153,7 @@ snippets) stays the same on both, and a speech model tuned on the PC is copied t
 | Paste last dictation | **Alt+Shift+Z** | **⌃⌘V** |
 | Read selection aloud (again to stop) | **Alt+Shift+R** | **⌃⌘R** |
 | Mouse | click the idle pill to start hands-free. In hands-free, ✕ cancels and ■ finishes | same |
-| Move the pill | drag it anywhere; it snaps to the nearest corner or edge centre and remembers the spot (also in Settings → Pill position). On the left/right edge it stands upright | same |
+| Move the pill | drag it anywhere; it snaps to the nearest corner or edge centre and remembers the spot (also in Settings → App → Pill position). On the left/right edge it stands upright | same |
 
 Pressing another key within 0.4 s of the hotkey (e.g. Ctrl+Win+D) counts as an OS shortcut
 and silently cancels, so your normal shortcuts keep working.
@@ -188,7 +189,7 @@ Detection uses UI Automation on Windows and the Accessibility API on macOS. Linu
   dictation to the LLM when it looks like it needs help: self-correction phrases ("no wait",
   "I mean", "sorry", "or rather", "make that"...), repeated words or phrases, spoken lists, or long
   run-on dictations (40+ words). Everything else is inserted right away. Choose **Always** or
-  **Off** in Settings → AI clean-up.
+  **Off** in Settings → Speech → AI clean-up.
 
   If Ollama is installed but its server isn't running, Murmr starts it (hidden). The model is
   loaded as soon as you press the hotkey, so it's ready by the time you stop talking.
@@ -230,11 +231,17 @@ it to my email") and Murmr inserts the saved text. The AI clean-up never sees or
 snippet text. Pick phrases you wouldn't say by accident.
 
 ### Style per app
-Settings → Style per app. Murmr sees which app you're typing into and adjusts:
+In **Settings → Dictation**, choose **Automatic** and select **Edit app styles** to change
+how each kind of app handles your words. Choose a single style like **Formal** to use it everywhere.
+
+**Quick corrections** works on Mac and Windows without a local AI. For example, “Meet Tuesday,
+no wait, Wednesday” becomes “Meet Wednesday”. It looks for clear English revisions such as
+repeated phrases, dates, numbers and recipient names. Exact skips these corrections and AI editing.
+For more complex revisions, enable **AI clean-up** under **Speech**.
 
 | Where | Default | What it does |
 |---|---|---|
-| Chats (Slack, Teams, WhatsApp, Discord, Messages…) | Casual | no full stop at the end of a message |
+| Chats (Slack, Teams, WhatsApp, Discord, Messages…) | Message | no full stop at the end of a message |
 | Email (Outlook, Mail, Gmail in a browser…) | Formal | proper sentences |
 | Code & terminals (VS Code, Cursor, JetBrains, Terminal, Claude Code…) | Exact | your words, the AI clean-up never rewrites them |
 | Everything else | Formal | |
@@ -260,7 +267,7 @@ stop. The voice is [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), runn
 on an NVIDIA GPU the full model (310 MB, about 15× faster than real time), otherwise an int8
 model (88 MB) on a few CPU threads. Pronunciation comes from espeak-ng. It downloads on first
 use (the first time it reads with the system voice while that happens) and unloads after 3 idle
-minutes so it doesn't keep memory. Pick a voice (American or British) and speed in Settings →
+minutes so it doesn't keep memory. Pick a voice (American or British) and speed in Settings → Shortcuts →
 Read aloud, or "System voice" for the OS voice (no download).
 
 While it reads, the pill turns blue and shows **pause/play**, **skip to the next sentence** and
@@ -272,7 +279,7 @@ john.smith@gmail.com, "whispa dot io slash docs" → whispa.io/docs, "20 dollars
 "10 euros and 50 cents" → €10.50, "50 percent" → 50%, "330 pm" → 3:30 pm. Say **"bullet
 point"** before each item to make a list. Each rule needs a clear shape (a real domain ending, a
 number next to the unit), so "the dot com bubble" or "lost 5 pounds" stay as they are. Settings →
-Writing → Smart formatting.
+Dictation → Writing → Smart formatting.
 
 Say “version four point zero point three” or “version four dot oh dot three” for
 **version 4.0.3**. Two-part versions like **v4.0** need “version” or “v” in front.
@@ -280,11 +287,20 @@ Three or more parts also work on their own. If AI cleanup changes a version numb
 Murmr keeps the original formatted dictation.
 
 ### Meeting notes and live captions
-**Meetings** in the sidebar (or the tray menu): **Start meeting notes** when a call begins.
+Open **Meetings** and check the audio sources above **Start meeting notes**. Use **Audio
+settings** to change which sources are captured or enable speaker identification for a shared mic.
 Murmr transcribes your microphone as **You** and the computer's audio (the other people in
 Teams, Zoom or Meet) as **Others**, live, then **Stop and summarize** has the local AI write
 a summary with decisions and a checklist of action items. Meetings are saved on this computer
 (text only; no audio is kept) and can be copied or exported as Markdown.
+
+Search saved meetings by title, speaker, summary or transcript. Open a meeting and use
+**Ctrl+F** (**⌘F** on Mac) to jump between matches. Select a transcript line to correct it,
+then choose **Summarize again** to update the notes. **More** lets you rename or export the meeting.
+Murmr uses your dictionary and smart formatting for calls and imported files. It keeps spoken
+commands like “scratch that” in the transcript.
+
+![Searching and editing saved meeting notes](docs/meeting-notes.png)
 
 - **Who's talking:** voices on the call (or in the room, with only a mic) are told apart
   as Person 1, Person 2, ..., with WeSpeaker voiceprints (a 26 MB local model). Click a name
@@ -394,7 +410,7 @@ tuned model is better, **Use it** switches to it. **Train overnight automaticall
 between 1 and 6 am when there are enough new recordings.
 
 ### Local AI in one click
-No local AI yet? **Settings → Smart features → Local AI → Set up** installs Ollama for you (on
+No local AI yet? **Settings → Speech → Smart features → Local AI → Set up** installs Ollama for you (on
 a Mac inside Murmr's own folder, no admin needed) and the best model for your computer.
 
 Murmr picks the model from your hardware, then times a few real clean-ups and steps down to a
@@ -417,7 +433,7 @@ summaries are made in smaller parts. Built from `mac/applellm.swift` (`murmr-app
 Chosen from a comparison on Murmr's own prompts (Nov 2026): the 4B models were equally good
 at clean-up, Command Mode and summaries; `qwen3.5:2b` was the only small model that never
 mangled text (`gemma3:1b` and `qwen3.5:0.8b` invented words or obeyed dictated text).
-**Settings → Smart features → AI model** shows the model, its measured speed, and **Switch**
+**Settings → Speech → Smart features → AI model** shows the model, its measured speed, and **Switch**
 when a better one fits (the old model is removed). To use your own, set `llm_cleanup.model`
 and `"auto_model": false` in config.json.
 
@@ -426,7 +442,7 @@ and `"auto_model": false` in config.json.
 **macOS**
 - System Settings → Keyboard → "Press 🌐 key to" → **Do Nothing**, so fn doesn't open the emoji picker.
 - Murmr asks for **Microphone**, **Input Monitoring** and **Accessibility** on first start;
-  Settings → Permissions shows each one and opens the right page in System Settings. They're
+  Settings → Privacy → Permissions shows each one and opens the right page in System Settings. They're
   granted to **Murmr** itself: Murmr.app's executable is a small native launcher
   (`mac/launcher.c`) that stays the parent of Python, so macOS treats Murmr.app as the
   responsible app (a script that `exec`s Python would make macOS ask for Python instead).

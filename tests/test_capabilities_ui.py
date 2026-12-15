@@ -52,8 +52,12 @@ def _window(monkeypatch, mac: bool, ai: bool):
         app.processEvents()
         time.sleep(0.01)
     nav = [b.text().strip() for b in w.nav.buttons()]
-    titles = {lab.text() for lab in w.settings.widget().findChildren(QLabel)
-              if lab.objectName() in ("rowTitle", "h2") and lab.isVisibleTo(w.settings.widget())}
+    titles = set()
+    for tab in w.settings.tabs.buttons():
+        tab.click()
+        titles.update(lab.text() for lab in w.settings.widget().findChildren(QLabel)
+                      if lab.objectName() in ("rowTitle", "h2") and lab.isVisibleTo(w.settings.widget()))
+    next(tab for tab in w.settings.tabs.buttons() if tab.text() == "Shortcuts").click()
     return w, nav, titles
 
 

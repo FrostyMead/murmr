@@ -32,7 +32,8 @@ def format_dictation(raw: str, mode: str, cfg, dictionary, polisher, *,
     names = [] if history else [n for n in context if n.lower() not in known]
     replacements = {**corrections, **cfg.replacements}
     text = textproc.process(raw, fillers=cfg.remove_fillers, commands=cfg.voice_commands,
-                            replacements=replacements, terms=terms, smart=cfg.smart_formatting)
+                            replacements=replacements, terms=terms, smart=cfg.smart_formatting,
+                            self_corrections=mode != "exact" and cfg.self_corrections)
     if names:
         text = textproc.apply_terms(text, names, threshold=0.86, min_len=5, case_only=False)
     snippets = {} if history else dictionary.snippets_snapshot()

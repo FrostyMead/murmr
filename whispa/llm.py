@@ -90,10 +90,10 @@ def clean_command_output(out: str, selection: str | None) -> str:
 
 # --- "Only when needed": cheap checks for transcripts that probably need the LLM -------
 _CORRECTION_CUES = re.compile(
-    r"\b(?:no,? wait|wait,? no|no,? no|i mean|i meant|sorry,? i mean|or rather|"
-    r"no,? make (?:that|it)|make that|let me rephrase|correction|scratch that|"
-    r"no,? actually|actually,? no|not \w+,? but|change that to|instead of that)\b"
-    r"|[,.]\s*(?:actually|sorry|wait),",
+    r"\b(?:no[,.!?…—– -]+(?:wait|actually|make (?:it|that))|wait,? no|no,? no|i mean|i meant|or rather|"
+    r"make that|let me rephrase|correction|scratch that|"
+    r"actually,? no|not \w+,? but|change that to|instead of that)\b"
+    r"|[,.!?…—–][ \t]*(?:actually|sorry|wait)[ \t]*[,.:!…—–]",
     re.IGNORECASE)
 _REPEATED_WORD = re.compile(r"\b(\w{2,})\b[\s,]+\1\b", re.IGNORECASE)
 _REPEATED_PHRASE = re.compile(r"\b(\w+\s+\w+)\b[\s,]+\1\b", re.IGNORECASE)

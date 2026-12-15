@@ -127,31 +127,41 @@ class VoiceMonitor(QWidget):
         # with the dock's existing envelope, and come to rest between recordings.
         active = self._state != "idle"
         phase = time.monotonic() * 3 if active else 0
-        amp = .58 + .54 * self._level if self._state in ("listening", "speaking") else .85
-        shift = math.sin(phase) * .09
+        level = min(1., self._level) if self._state in ("listening", "speaking") else 0.
+        amp = .68 + .42 * level if active else .88
+        shift = math.sin(phase) * .08
         for x, y, glow in ((.28, -.05, "#1daa9a"), (.77, .04, "#586bee")):
             halo = QRadialGradient(w * x, h * y, h * .45)
             color = QColor(glow)
-            color.setAlpha(64)
+            color.setAlpha(67 + int(48 * level))
             halo.setColorAt(0, color)
             color.setAlpha(0)
             halo.setColorAt(1, color)
             p.fillRect(QRectF(0, -h / 2, w, h), halo)
-        pen = QPen(_spectrum(w), .95)
+        pen = QPen(_spectrum(w), .9)
         for i in range(38):
             t = i / 37
             v = (t - .5) * 2
             a = h * amp
             # Mirror both control handles at the join to keep its tangent smooth.
-            center = QPointF((.49 + .17 * v + shift) * w, (.025 + .09 * v) * a)
-            handle = QPointF(.15 * w, (.46 - .64 * t + .1 * math.sin(phase)) * a)
+            sway = math.sin(phase - 1.6 * t) if active else 0.
+            center = QPointF((.49 + .16 * v + shift) * w, (.025 + .09 * v + .08 * sway) * a)
+            handle = QPointF(.15 * w, (.46 - .64 * t + .12 * sway) * a)
             curve = QPainterPath(QPointF(-2, a * (.04 + .15 * v)))
             curve.cubicTo(QPointF(.17 * w, a * (.43 * v - .08)), center - handle, center)
             curve.cubicTo(center + handle, QPointF(.86 * w, a * (-.62 * v - .13)),
                           QPointF(w + 2, -a * .14 * v))
-            p.setOpacity(.23 + .71 * abs(v) ** 5)
+            # A travelling highlight follows the fold while speech is processed.
+            glint = max(0., math.cos(phase - math.tau * t)) ** 9 if active else 0.
+            p.setOpacity(min(1., .18 + .74 * abs(v) ** 4 + .51 * glint))
+            pen.setWidthF(1.65 if i in (0, 37) else .9)
             p.setPen(pen)
             p.drawPath(curve)
+            if i in (0, 37):
+                p.setOpacity(.1 + .13 * level)
+                pen.setWidthF(5.)
+                p.setPen(pen)
+                p.drawPath(curve)
         p.end()
 
 

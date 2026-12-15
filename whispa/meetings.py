@@ -777,11 +777,33 @@ class MeetingStore:
     def save_summary(self, original: dict, **fields) -> None:
         def apply(current):
             if current["lines"] == original["lines"]:
+                if current.get("title_edited"):
+                    fields.pop("title", None)
                 current.update(fields)
+                if "summary" in fields:
+                    current["summary_stale"] = False
             else:
                 current["summary_error"] = "Transcript changed. Summarize again to use the latest text."
 
         self.update(original["id"], apply)
+
+    def edit_line(self, mid: str, index: int, original: str, text: str) -> bool:
+        """Never overwrite a newer edit or recreate a deleted meeting."""
+        text = text.strip()
+        if not text or text == original:
+            return False
+        with self._lock:
+            meeting = self.load(mid)
+            if not meeting or not 0 <= index < len(meeting["lines"]):
+                return False
+            line = meeting["lines"][index]
+            if line["text"] != original:
+                return False
+            line.update(text=text, edited=True)
+            if meeting.get("summary"):
+                meeting["summary_stale"] = True
+            self._write(meeting)
+            return True
 
     def recover(self) -> None:
         """Publish interrupted notes once, before any new sessions start."""
@@ -808,8 +830,12 @@ class MeetingStore:
                 m = json.loads(p.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
+            lines = m.get("lines", [])
             out.append({k: m.get(k) for k in ("id", "title", "started", "duration", "summary")}
-                       | {"words": sum(len(line["text"].split()) for line in m.get("lines", []))})
+                       | {"words": sum(len(line["text"].split()) for line in lines),
+                          "speakers": list(dict.fromkeys(line.get("who", "") for line in lines)),
+                          "transcript": " ".join(line["text"] for line in lines).casefold(),
+                          "preview": lines[0]["text"][:100] if lines else ""})
         return out
 
     def delete(self, meeting_id: str) -> None:

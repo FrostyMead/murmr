@@ -6,6 +6,8 @@ from whispa.llm import needs_polish
 @pytest.mark.parametrize("text", [
     "Let's meet Tuesday, no wait, Wednesday at 3.",
     "Send it to John, I mean Mike.",
+    "Invite the team. No. Actually just ask the leads.",
+    "Book the cafe — actually — the restaurant near home.",
     "Book the table for six, sorry, seven people.",
     "The budget is 40k, or rather 45k.",
     "Order two pizzas, no, make that three.",

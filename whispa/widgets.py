@@ -208,6 +208,7 @@ class SettingRow(QFrame):
         text.setContentsMargins(0, 0, 0, 0)
         text.setSpacing(2)
         t = wrapped(title, "rowTitle")
+        t.setTextFormat(Qt.TextFormat.PlainText)
         text.addWidget(t)
         if description:
             text.addWidget(wrapped(description, "muted"))
