@@ -1397,7 +1397,7 @@ class SettingsPage(QScrollArea):
         self.find_setting.clear()
         heads = [h for h in self.widget().findChildren(QLabel, "h2") if h.text() == title]
         if heads:
-            QTimer.singleShot(120, lambda: self._scroll_to(heads[0]))
+            QTimer.singleShot(120, self, lambda: self._scroll_to(heads[0]))
 
     def _scroll_to(self, w: QWidget) -> None:
         from PySide6.QtCore import QEasingCurve, QPropertyAnimation
@@ -1901,7 +1901,7 @@ class MainWindow(QWidget):
         page = self.pages.currentWidget()
         page.refresh()
         guard_wheel(page)  # scrolling past a drop-down never changes it
-        QTimer.singleShot(0, lambda: self._relayout(page))
+        QTimer.singleShot(0, page, lambda: self._relayout(page))
 
     @staticmethod
     def _relayout(page) -> None:
