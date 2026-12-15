@@ -340,10 +340,8 @@ class VoiceTrainingPage(QScrollArea):
         self._signals = _Signals()
         self._signals.checked.connect(self._on_checked)
 
-        area, lay = _page("Voice training",
-                          "Read sentences aloud to teach the speech model your voice and accent. "
-                          "Each one is saved with its exact text, so it's a perfect training "
-                          "example. Everything stays on this computer.")
+        area, lay = _page("Voice training", "Read aloud to help Murmr learn your voice and accent. "
+                          "Recordings stay on this computer.")
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setWidget(area.takeWidget())
@@ -396,6 +394,9 @@ class VoiceTrainingPage(QScrollArea):
         self.sentence.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         self.sentence.setMinimumHeight(64)
         sec.addWidget(self.sentence)
+        self.voice_settings = QPushButton("Open voice settings")
+        self.voice_settings.setObjectName("primary")
+        sec.addWidget(self.voice_settings, 0, Qt.AlignmentFlag.AlignLeft)
 
         controls = QHBoxLayout()
         controls.setSpacing(12)
@@ -575,10 +576,13 @@ class VoiceTrainingPage(QScrollArea):
         return bool(cfg.save_training_audio or getattr(cfg, "voice_clone", False))
 
     def _show_prompt(self) -> None:
-        if not self._consented():
-            self.sentence.setText("First choose what your recordings are for: Settings → Your "
-                                  "voice → “Improve recognition with my voice” and/or “Create a "
-                                  "voice that sounds like me”. They stay on this computer.")
+        enabled = self._consented()
+        self.voice_settings.setVisible(not enabled)
+        for control in (self.record, self.skip, self.hint):
+            control.setVisible(enabled)
+        if not enabled:
+            self.sentence.setText("Choose how Murmr can use recordings in Settings → Your voice before you start.")
+            self.sentence.setStyleSheet("font-size: 15px;")
             self.tag.setVisible(False)
             self.record.setEnabled(False)
             self.skip.setEnabled(False)

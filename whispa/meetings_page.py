@@ -225,11 +225,8 @@ class MeetingsPage(QScrollArea):
         super().__init__()
         self.ctl = ctl
         cfg = ctl.cfg
-        area, lay = _page("Meetings",
-                          "Take notes in calls and meetings: Murmr transcribes you and the other "
-                          "people as they talk, then writes a summary with decisions and action "
-                          "items. Transcribed on this computer, and no audio is kept, only the "
-                          "text.")
+        area, lay = _page("Meetings", "Transcribe calls and conversations on this computer. "
+                          "Murmr saves the text and discards the audio.")
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setWidget(area.takeWidget())
@@ -245,8 +242,7 @@ class MeetingsPage(QScrollArea):
         self.sys_sw = Switch(cfg.meeting_system and system_audio_supported())
         self.sys_sw.toggled.connect(lambda on: ctl.update_setting("meeting_system", on))
         if system_audio_supported():  # Windows, macOS 13+; elsewhere the mic hears everyone
-            desc = ("The other people in your Teams, Zoom or Meet call (what your speakers or "
-                    "headphones play), labelled “Others”.")
+            desc = "Include the call audio playing through your speakers or headphones."
             if sys.platform == "darwin":
                 desc += (" macOS asks once for Screen & System Audio Recording: Murmr only uses "
                          "the sound, never the screen.")
@@ -255,16 +251,14 @@ class MeetingsPage(QScrollArea):
         self.room_sw.toggled.connect(lambda on: ctl.update_setting("meeting_room", on))
         sec.addWidget(setting_row(
             "Several people share my microphone",
-            "In a meeting room: voices on your microphone are told apart too (Person 1, Person 2…; "
-            "you're “You” if Murmr knows your voice from Voice training). People on the call stay "
-            "separate. Click a name in the live transcript to say who it is.", self.room_sw))
+            "Label each speaker in the room separately. Click a label in the transcript to rename them.",
+            self.room_sw))
         self.remember_sw = Switch(cfg.remember_voices)
         self.remember_sw.toggled.connect(self._remember_toggled)
         sec.addWidget(setting_row(
             "Remember voices of people I name",
-            "Name someone once and Murmr recognises them in later meetings. A voiceprint (no "
-            "audio) is kept on this computer only. It's their personal information: only "
-            "remember people who are OK with it.", self.remember_sw))
+            "Save a voiceprint on this computer for future meetings. Ask each person before saving theirs.",
+            self.remember_sw))
         self.people_host = QWidget()
         self.people_box = QVBoxLayout(self.people_host)
         self.people_box.setContentsMargins(0, 0, 0, 0)

@@ -72,8 +72,9 @@ def test_settings_search_and_device_refresh(window):
     assert "Shortcuts" in results and "Updates" not in results
     settings.find_setting.setText("nonexistent setting")
     assert settings.no_settings.isVisible()
+    assert not settings.jump.isEnabled()
     settings.find_setting.clear()
-    assert not settings.no_settings.isVisible()
+    assert not settings.no_settings.isVisible() and settings.jump.isEnabled()
     settings.ctl.cfg.input_device = "usb"
     changes = []
     settings.mic.currentIndexChanged.connect(changes.append)
@@ -92,7 +93,8 @@ def test_history_paging_and_search(window):
     home = w.home
     with home.ctl.history_path.open("w", encoding="utf-8") as f:
         for i in range(42):
-            print(json.dumps({"text": f"item {i}", "t": time.time() - 42 + i}), file=f)
+            print(json.dumps({"text": f"item {i}", "t": time.time() - 42 + i,
+                              "app": "code" if i == 2 else "chrome"}), file=f)
 
     def entries():
         return [row.entry["text"] for i in range(home.list.count())
@@ -105,6 +107,9 @@ def test_history_paging_and_search(window):
     home.search.setText("item 0")
     home.refresh()
     assert entries() == ["item 0"]
+    home.search.setText("VS Code")
+    home.refresh()
+    assert entries() == ["item 2"] and home.summary.isHidden()
     home.search.clear()
     home.refresh()
     assert len(entries()) == 30
@@ -119,6 +124,48 @@ def test_settings_jumps_to_updates(window):
     settle(app, 60)
     bar = w.settings.verticalScrollBar()
     assert bar.value() > bar.maximum() // 2
+
+
+def test_find_focus_and_monitor_follow_the_active_view(window):
+    from PySide6.QtTest import QTest
+    from whispa.overlay import Overlay
+
+    app, w = window
+    w.activateWindow()
+    w.show_page(0)
+    settle(app, 3)
+    QTest.keySequence(w, w.find.key())
+    assert w.home.search.hasFocus()
+    w.show_page(w.pages.indexOf(w.settings))
+    QTest.keySequence(w, w.find.key())
+    assert w.settings.find_setting.hasFocus()
+    dock = Overlay(lambda: .12, "test")
+    dock.monitor_changed.connect(w.monitor.follow)
+    try:
+        w.monitor.status("Ready · Parakeet on CPU")
+        dock.set_state("listening")
+        dock._monitor_at = 0
+        dock._tick()
+        assert w.monitor.caption.text() == "Listening" and w.monitor._level > 0
+        dock.set_state("transcribing")
+        assert w.monitor.caption.text() == "Transcribing"
+        dock.set_state("idle")
+        assert w.monitor.caption.text() == "Ready to dictate"
+        assert w.monitor.detail.text() == "Parakeet on CPU"
+    finally:
+        dock.close()
+
+
+def test_training_links_to_voice_settings_without_enabling_recording(window):
+    app, w = window
+    w.show_page(w.pages.indexOf(w.voice_training))
+    assert not w.ctl.cfg.save_training_audio
+    assert w.voice_training.voice_settings.isVisible()
+    w.voice_training.voice_settings.click()
+    settle(app, 55)
+    assert w.pages.currentWidget() is w.settings
+    assert w.settings.verticalScrollBar().value() > 0
+    assert not w.ctl.cfg.save_training_audio
 
 
 def test_scrolling_past_a_dropdown_never_changes_it(window):

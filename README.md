@@ -9,9 +9,10 @@ The floating dock follows your voice and shrinks to a slim bar when you finish.
 
 ![The dock in idle, listening, hands-free, transcription, command and read-aloud modes](docs/pill.png)
 
-The app window (tray icon → Open): your dictations, dictionary and settings.
+Open Murmr from the tray to search or reuse a dictation. [Watch the sidebar respond to speech](docs/dictations.mp4)
+with simulated audio or [see the window in dark mode](docs/home-dark.png).
 
-![Home: stats and dictation history](docs/home.png)
+![Dictations with example history](docs/home.png)
 
 | Settings | Dictionary |
 |---|---|
@@ -108,8 +109,9 @@ Murmr lives in the system tray. **Click the tray icon** (or launch Murmr again f
 Menu) to open the window; closing the window keeps it running in the tray. Right-click the tray
 icon for hands-free dictation, recent transcripts, settings, restart and quit.
 
-- **Home**: your dictations grouped by day (search, paste again, copy, delete), plus words
-  dictated, speaking speed, time saved compared with typing, and your day streak.
+- **Dictations** groups your history by day. Search by text or app name, copy a dictation
+  directly, or open **•••** to paste it again or delete it. Press **Ctrl+F** (**⌘F** on Mac)
+  to search in Dictations or Settings.
 - **Dictionary**: your words and learned corrections. Add or remove entries.
 - **Voice training**: read sentences aloud to build a dataset for tuning the speech model to
   your voice (see [Tune the speech model to your voice](#tune-the-speech-model-to-your-voice)).
@@ -249,8 +251,8 @@ background while you speak, the text never leaves this computer and isn't saved.
 it only uses the tab title (walking a web page makes the browser do extra work).
 
 ### Paste again
-Press **Alt+Shift+Z** (macOS: **⌃⌘V**) to paste your last dictation again, or hover a dictation
-on Home and click **Paste** to put it into the app you were using.
+Press **Alt+Shift+Z** (**⌃⌘V** on Mac) to paste your last dictation again. For an older entry,
+open **Dictations**, click **•••** beside the text and choose **Paste into previous app**.
 
 ### Read aloud
 Select text anywhere and press **Alt+Shift+R** (macOS: **⌃⌘R**) to hear it; press it again to
@@ -478,8 +480,10 @@ whispa/
   dictation.py shared formatting and AI cleanup for dictation and history
   meeting_tasks.py  text checkpoints, shutdown saves and meeting summaries
   card.py      "no text field" copy card
-  window.py    the app window: Home (history + stats), Dictionary, Settings
-  widgets.py   switch, keycap shortcut recorder, stat cards;  theme.py: light/dark styles
+  window.py    app navigation, Dictations, Dictionary and Settings
+  studio.py    sidebar waveform, shortcut display and app icons
+  widgets.py   switches, shortcut recorder and stats
+  theme.py     light and dark styles
   icons.py     app + tray icons drawn in code;  shortcuts.py: Start Menu / Desktop / Murmr.app
   updater.py   GitHub updates (newest commit that passed CI), staged for the bootstrap
   _boot.py     installed copies start here: applies a staged update, rolls back a bad one

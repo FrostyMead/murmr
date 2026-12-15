@@ -58,6 +58,7 @@ def _level_to_unit(rms: float) -> float:
 
 
 class Overlay(QWidget):
+    monitor_changed = Signal(str, float)  # the main window can mirror the dock without polling
     idle_clicked = Signal()
     stop_clicked = Signal()
     cancel_clicked = Signal()
@@ -101,6 +102,7 @@ class Overlay(QWidget):
         self._bars = [0.0] * N_BARS
         self._history = deque([0.] * N_BARS, maxlen=N_BARS)
         self._t0 = self._last_tick = self._sample_at = time.monotonic()
+        self._monitor_at = 0.
         self._hover_until = 0.
         self._drag_check = 0.
         self._mac_tweaked = False
@@ -145,6 +147,7 @@ class Overlay(QWidget):
         if state != "idle" and self.state == "idle":
             self._place()  # follow the screen the cursor is on
         self.state = state
+        self.monitor_changed.emit(state, 0.)
         self._ensure_running()
 
     def set_mode(self, mode: str) -> None:
@@ -323,6 +326,10 @@ class Overlay(QWidget):
                 ripple = .72 + .28 * math.cos(x * 1.38 - (now - self._t0) * 11)
                 value = sample * envelope * ripple
                 self._bars[i] += (value - self._bars[i]) * (1 - math.exp(-dt * 32))
+
+        if self.state != "idle" and now - self._monitor_at >= .032:
+            self._monitor_at = now
+            self.monitor_changed.emit(self.state, self._level)
 
         settled = (abs(tw - self._w) < 0.3 and abs(th - self._h) < 0.3
                    and abs(ta - self._alpha) < 0.01)

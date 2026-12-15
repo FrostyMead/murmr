@@ -1887,6 +1887,8 @@ class MurmrApp:
             from .window import MainWindow
 
             self.window = MainWindow(self, mic_options=[])
+            self.overlay.monitor_changed.connect(self.window.monitor.follow)
+            self.window.monitor.follow(self.overlay.state, 0.)
             self.bridge.microphones_ready.connect(self.window.settings.set_microphones)
             self.bridge.storage_ready.connect(self.window.settings.show_storage)
 
