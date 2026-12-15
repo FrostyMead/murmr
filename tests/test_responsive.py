@@ -126,6 +126,21 @@ def test_settings_jumps_to_updates(window):
     assert bar.value() > bar.maximum() // 2
 
 
+def test_destroyed_settings_cancels_pending_scroll(window):
+    from PySide6.QtCore import QEvent
+    from whispa.window import SettingsPage
+
+    app, w = window
+    page = SettingsPage(w.ctl, [])
+    calls = []
+    page._scroll_to = calls.append
+    page.show_section("Updates")
+    page.deleteLater()
+    app.sendPostedEvents(page, QEvent.Type.DeferredDelete)
+    settle(app)
+    assert not calls
+
+
 def test_find_focus_and_monitor_follow_the_active_view(window):
     from PySide6.QtTest import QTest
     from whispa.overlay import Overlay
