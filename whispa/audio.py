@@ -241,17 +241,21 @@ class Recorder:
         audio = np.concatenate(tail[::-1])
         return audio[start - have:]
 
-    def stop(self) -> tuple[np.ndarray, int]:
+    def stop(self, on_audio=None) -> tuple[np.ndarray, int]:
         # The audio first: what you said never waits for the driver to let go of the mic.
         with self._lock:
             self._recording = False
             chunks, self._chunks = self._chunks, []
             self._samples = 0
         samplerate = self.samplerate
-        if not self.keep_open:
-            self._close()
-        audio = np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
-        return audio, samplerate
+        try:
+            audio = np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
+            if on_audio is not None:
+                on_audio(audio, samplerate)
+            return audio, samplerate
+        finally:
+            if not self.keep_open:
+                self._close()
 
     def cancel(self) -> None:
         self.stop()

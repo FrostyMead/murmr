@@ -100,6 +100,7 @@ class Injector:
         self.restore_clipboard = restore_clipboard
         self.wait_for_release = wait_for_release or (lambda: None)
         self._kb = None
+        self.last_paste_at: float | None = None
 
     @property
     def kb(self):
@@ -110,6 +111,7 @@ class Injector:
         return self._kb
 
     def inject(self, text: str) -> None:
+        self.last_paste_at = None
         if not text:
             return
         self.wait_for_release()
@@ -200,8 +202,10 @@ class Injector:
                 previous = None
         if not copy_private(text):  # kept out of clipboard history / managers where possible
             pyperclip.copy(text)
-        time.sleep(0.04)
+            time.sleep(0.04)  # allow asynchronous clipboard helpers to publish
+        # The native Windows and Mac calls have already published the text.
         self._send_shortcut(self.shortcut)
+        self.last_paste_at = time.perf_counter()
         if previous is not None:
             time.sleep(0.3)  # let the target app read the clipboard first
             try:

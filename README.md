@@ -270,6 +270,17 @@ use (the first time it reads with the system voice while that happens) and unloa
 minutes so it doesn't keep memory. Pick a voice (American or British) and speed in Settings → Shortcuts →
 Read aloud, or "System voice" for the OS voice (no download).
 
+Murmr caches an optimized copy of supported Kokoro models locally (up to another
+310 MB per model revision). If optimization fails, it uses the original model.
+With the default voice downloaded, run `python scripts/bench_tts.py --extended`
+to compare warm synthesis times for complete passages without playing audio.
+Add `--device cpu` to benchmark the CPU.
+
+On Apple Silicon, the optimized voice generates adjacent chunks together when
+they total at most 240 tokens. This reduces total generation time for longer
+selections but can delay the first sound and increase peak memory use.
+Single chunks and larger pairs run sequentially.
+
 While it reads, the pill turns blue and shows **pause/play**, **skip to the next sentence** and
 **stop**. Starting a dictation stops the reading, so the mic doesn't hear it.
 
@@ -324,9 +335,20 @@ commands like “scratch that” in the transcript.
   everyone's consent.
 
 ### Long dictations
-For dictations longer than about 20 s, Murmr transcribes while you're still talking: it cuts
-the audio at a pause and works on that piece in the background, so letting go only waits for
-the last few seconds.
+After four seconds of dictation, Murmr looks for a sustained pause and starts
+transcribing in the background. When you release the shortcut, it finishes the
+remaining audio and formats the combined transcript. For short phrases, Murmr
+can start recognition during a quiet ending. If speech resumes, it discards the
+early result and recognizes the whole phrase. Murmr estimates steady background
+noise from earlier audio to check for pauses. Nothing is inserted before release.
+
+The default Parakeet model on CUDA warms up a few common buffer sizes at load
+time and passes the actual recording length separately. For recordings up to
+16 seconds it can replay decoder operations on the GPU. This uses extra GPU
+memory to keep the original decoder available for fallback. To compare recognition
+time after release with synthetic speech, run `python scripts/bench_dictation.py`
+with Parakeet and the default Kokoro voice cached. This excludes formatting,
+clipboard handling and the target app.
 
 ### Personalization: it learns from your fixes
 After pasting, Murmr watches that text field for up to 45 s (until you send, switch fields, or
@@ -334,7 +356,8 @@ start a new dictation). If you fix a misheard word, it learns the fix and the pi
 **"Learned: Sarah"**:
 - names and jargon (`Sara → Sarah`, `cooper netties → Kubernetes`, `github → GitHub`) are learned
   after one fix
-- ordinary words need the same fix twice, so a one-off rewording isn't treated as a mishearing
+- ordinary words need the same fix twice. In **Dictionary → Corrections**, choose
+  **Learn** to accept a pending spelling immediately or **Dismiss** to forget it
 - changes of mind (`Tuesday → Wednesday`, `their → there`) and full rewrites are ignored
 - password fields are never read
 

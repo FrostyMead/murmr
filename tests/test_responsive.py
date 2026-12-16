@@ -32,6 +32,22 @@ def settle(app, n=20):
         time.sleep(0.01)
 
 
+def test_review_pending_correction(window):
+    from PySide6.QtWidgets import QPushButton
+    from whispa.learn import Correction
+
+    app, w = window
+    page = w.dictionary
+    dictionary = page.ctl.dictionary
+    dictionary.learn(Correction("rite", "write"))
+    page.refresh()
+    row = page.corr_list.itemAt(1).widget()
+    next(b for b in row.findChildren(QPushButton) if b.text() == "Learn").click()
+    app.processEvents()
+    assert dictionary.snapshot()[1]["rite"] == "write"
+    assert not dictionary.pending_snapshot()
+
+
 @pytest.fixture
 def window(monkeypatch):
     from whispa import capabilities

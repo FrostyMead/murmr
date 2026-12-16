@@ -3,7 +3,7 @@
 * Kokoro: an 82M-parameter TTS model, downloaded on first use from Hugging Face. On an
   NVIDIA GPU: the full model (310 MB, ~15x faster than real time); otherwise the int8
   model (88 MB) on a few CPU threads. Pronunciation comes from espeak-ng.
-  Sentences are generated one ahead of playback, so speech starts in about a second.
+  Audio is generated in a bounded queue ahead of playback.
   The model is unloaded after a few idle minutes so it doesn't sit in memory.
 * System voice: Windows SAPI, macOS ``say``, Linux ``spd-say``/``espeak-ng``. Instant,
   no download; used when Kokoro isn't available.
@@ -15,6 +15,7 @@ import ctypes
 import json
 import logging
 import os
+import platform
 import queue
 import re
 import shutil
@@ -22,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
@@ -265,28 +267,66 @@ def voice_downloaded(voice: str, device: str = "auto") -> bool:
 
 
 class Kokoro:
-    def __init__(self, device: str = "auto", threads: int | None = None):
+    def __init__(self, device: str = "auto", threads: int | None = None, *, optimize: bool = True):
         import onnxruntime as ort
-        from huggingface_hub import hf_hub_download
+        from huggingface_hub import hf_hub_download, try_to_load_from_cache
 
         from .asr import Transcriber, select_providers
 
         os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
-        self._download = lambda f: hf_hub_download(REPO, f)
+
+        def download(name):
+            cached = try_to_load_from_cache(REPO, name)
+            return cached if isinstance(cached, str) else hf_hub_download(REPO, name)
+
+        self._download = download
         with open(self._download("tokenizer.json"), encoding="utf-8") as f:
             self.vocab: dict[str, int] = json.load(f)["model"]["vocab"]
         providers, label = select_providers(device)
         gpu = label == "CUDA"  # DirectML/CoreML: CPU is the safer choice for this model
         so, tuned = Transcriber._lean_options(providers if gpu else ["CPUExecutionProvider"])
         # Light on the machine: a few threads.
-        so.intra_op_num_threads = threads or max(1, min(4, (os.cpu_count() or 4) // 2))
+        cores = os.cpu_count() or 4
+        default_threads = threads or max(1, min(4, cores // 2))
+        so.intra_op_num_threads = default_threads
         so.inter_op_num_threads = 1
         self.backend = label if gpu else "CPU"
-        self.session = ort.InferenceSession(self._download(MODEL_GPU if gpu else MODEL_CPU), so,
-                                            providers=tuned)
+        source = Path(self._download(MODEL_GPU if gpu else MODEL_CPU))
         self.espeak = Espeak()
         self._voices: dict[str, np.ndarray] = {}
-        self.synth(self.tokens("Hi."), "af_heart", 1.0)  # warm-up: the first run is slow
+        self.optimized = False
+        self._run_options = None
+        if optimize:
+            try:
+                from .tts_model import optimized_path
+
+                cache = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".cache") / "Murmr" / "tts"
+                path = optimized_path(source, cache)
+                if path != source:
+                    if not gpu and sys.platform == "win32":
+                        so.enable_cpu_mem_arena = True
+                        so.enable_mem_pattern = True
+                        so.intra_op_num_threads = threads or max(1, min(6, cores // 2))
+                        self._run_options = ort.RunOptions()
+                        self._run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
+                    if not gpu and sys.platform == "darwin" and threads is None:
+                        so.intra_op_num_threads = min(8, cores)
+                    self.session = ort.InferenceSession(str(path), so, providers=tuned)
+                    warm = self.synth(self.tokens("Hi."), "af_heart", 1.0)
+                    if not np.isfinite(warm).all() or not np.any(warm):
+                        raise ValueError("Invalid warm-up audio")
+                    self.optimized = True
+            except Exception:
+                log.warning("Using the original reading model", exc_info=True)
+        if not self.optimized:
+            # Release any failed warm-up session before loading another set of weights.
+            self.session = None
+            self._run_options = None
+            so.enable_cpu_mem_arena = False
+            so.enable_mem_pattern = False
+            so.intra_op_num_threads = default_threads
+            self.session = ort.InferenceSession(str(source), so, providers=tuned)
+            self.synth(self.tokens("Hi."), "af_heart", 1.0)
         log.info("Reading voice ready on %s", self.backend)
 
     def voice(self, name: str) -> np.ndarray:
@@ -321,7 +361,32 @@ class Kokoro:
         feeds = {"input_ids" if "input_ids" in names else "tokens": np.array([[0, *toks, 0]], np.int64),
                  "style": style.astype(np.float32),
                  "speed": np.array([speed], np.float32)}
-        return self.session.run(None, feeds)[0].reshape(-1).astype(np.float32)
+        return self.session.run(None, feeds, self._run_options)[0].reshape(-1).astype(np.float32, copy=False)
+
+
+def synth_pieces(engine, pieces, voice, speed, active=lambda: True):
+    """Share one CPU session across two short pieces on Apple Silicon, in text order."""
+    parallel = (sys.platform == "darwin" and platform.machine() == "arm64"
+                and engine.optimized and engine.backend == "CPU")
+    index = 0
+    # The executor starts workers lazily. Never submit the whole document.
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="tts-pair") as pool:
+        while index < len(pieces) and active():
+            first = pieces[index]
+            index += 1
+            # Bound simultaneous activation memory to two typical 120-token chunks.
+            if parallel and index < len(pieces) and len(first) + len(pieces[index]) <= 240:
+                engine.voice(voice)  # populate the shared voice cache before starting workers
+                pair = (first, pieces[index])
+                index += 1
+                jobs = [pool.submit(engine.synth, part, voice, speed) for part in pair]
+                for job in jobs:
+                    audio = job.result()
+                    if not active():
+                        return
+                    yield audio
+            else:
+                yield engine.synth(first, voice, speed)
 
 
 # --------------------------------------------------------------------------- speaker
@@ -486,23 +551,36 @@ class Speaker:
     def _run_kokoro(self, text: str, gen: int) -> None:
         k = self._engine()
         pieces = k.pieces(text)
-        audio_q: queue.Queue = queue.Queue(maxsize=2)  # generate one piece ahead, no more
+        audio_q: queue.Queue = queue.Queue(maxsize=2)
+        closed = threading.Event()
+
+        def active():
+            return not closed.is_set() and self._current(gen)
+
+        def enqueue(item):
+            while active():
+                try:
+                    audio_q.put(item, timeout=0.05)
+                    return
+                except queue.Full:
+                    continue
 
         def produce():
             try:
-                for toks in pieces:
-                    if not self._current(gen):
-                        break
-                    audio_q.put(k.synth(toks, self.voice, self.speed))
+                for audio in synth_pieces(k, pieces, self.voice, self.speed, active):
+                    enqueue(audio)
             except Exception as exc:  # noqa: BLE001
-                audio_q.put(exc)
-            audio_q.put(None)
+                enqueue(exc)
+            enqueue(None)
 
         threading.Thread(target=produce, name="tts-gen", daemon=True).start()
         self.engine = "natural"
         self.on_state("speaking")
         log.info("Read aloud: playing %d piece(s) with %s", len(pieces), self.voice)
-        self._play(audio_q, SAMPLE_RATE, gen)
+        try:
+            self._play(audio_q, SAMPLE_RATE, gen)
+        finally:
+            closed.set()
 
     def _run_piper(self, text: str, gen: int) -> None:
         from . import config as config_mod
@@ -539,8 +617,11 @@ class Speaker:
         from .audio import output_stream
 
         with output_stream(samplerate=sample_rate, channels=1, dtype="float32") as out:
-            while True:
-                item = audio_q.get()
+            while self._current(gen):
+                try:
+                    item = audio_q.get(timeout=0.05)
+                except queue.Empty:
+                    continue
                 if item is None or not self._current(gen):
                     break
                 if isinstance(item, Exception):

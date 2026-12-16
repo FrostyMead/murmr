@@ -64,7 +64,7 @@ class Focus:
             return None
         try:
             # Learning from edits is optional. Don't hold up a paste for a slow UIA provider.
-            text = _call(self._read, timeout=.3 if sys.platform == "win32" else 5.)
+            text = _call(self._read, timeout=.3 if sys.platform in ("win32", "darwin") else 5.)
         except Exception as exc:  # noqa: BLE001 - element went away
             log.debug("read_text failed: %s", exc)
             return None
@@ -318,7 +318,23 @@ def _mac_inspect() -> Focus:
 
     def read() -> str | None:
         v = attr("AXValue")
-        return str(v) if v is not None else None
+        if isinstance(v, str) and v:
+            return v
+        # Some rich editors expose text only through a parameterized AX range.
+        count = attr("AXNumberOfCharacters")
+        if count is None:
+            return v if isinstance(v, str) else None
+        count = int(count)
+        if count == 0:
+            return ""
+        if not 0 < count <= MAX_READ:
+            return None
+        from ApplicationServices import (AXUIElementCopyParameterizedAttributeValue,
+                                         AXValueCreate, kAXValueCFRangeType)
+
+        span = AXValueCreate(kAXValueCFRangeType, (0, count))
+        err, value = AXUIElementCopyParameterizedAttributeValue(el, "AXStringForRange", span, None)
+        return value if not err and isinstance(value, str) else None
 
     def same(other: Focus) -> bool:
         return bool(el == other._handle)
