@@ -26,6 +26,7 @@ _PROVIDERS = {
 
 LONG_AUDIO_S = 60.0  # beyond this, split on silence with Silero VAD
 BASE_MODEL = "nemo-parakeet-tdt-0.6b-v3"  # English + 24 European languages
+_CUDA_SAMPLES = tuple(seconds * 16000 for seconds in (2, 4, 8, 12, 16))
 # Chinese, Japanese, Korean and ~95 more languages (language detected by itself). Slower
 # than Parakeet, so it's a choice, not the default. Measured on a desktop CPU for a 5 s
 # dictation: small 1.9 s (~250 MB, int8), large-v3 turbo 5.4 s (~1.1 GB) but more accurate.
@@ -153,6 +154,8 @@ class Transcriber:
         self.error: Exception | None = None
         self.fallback_reason = ""  # set when a local model failed and the base model was used
         self._model = None
+        self._cuda_batches = False
+        self._fast_asr = None
         self._vad_model = None
         self._lock = threading.Lock()
         self._turns = _TurnTaking()
@@ -192,6 +195,7 @@ class Transcriber:
             with self._lock:
                 self.ready.clear()
                 self.device = device
+                self._fast_asr = None
                 self._model = None
                 self.load()
         finally:
@@ -237,11 +241,43 @@ class Transcriber:
             self._model = _load(self.model_name, self._quant(label), tuned, so)
             self._warmup()
         self.backend = label
+        self._fast_asr = None
+        self._cuda_batches = False
+        if label == "CUDA" and self.model_name == BASE_MODEL:
+            try:
+                # cuDNN searches for a convolution algorithm for each new shape.
+                # Pay that cost once for the common dictation lengths.
+                for size in _CUDA_SAMPLES:
+                    self._recognize_padded(np.zeros(size, np.float32), 16000)
+                self._cuda_batches = True
+                try:
+                    from .cuda_decoder import accelerated_asr
+
+                    self._fast_asr = accelerated_asr(self._model.asr)
+                except Exception:
+                    log.warning("CUDA decoder capture unavailable, using normal decoder", exc_info=True)
+            except Exception:
+                log.warning("Fixed-size recognition unavailable, using standard ASR", exc_info=True)
         log.info("Loaded %s on %s in %.1fs", self.model_name, label, time.perf_counter() - t0)
         self.ready.set()
 
     def _warmup(self) -> None:
         self._model.recognize(np.zeros(16000, np.float32), sample_rate=16000)
+
+    def _recognize_padded(self, audio: np.ndarray, sr: int) -> str:
+        # Use Parakeet's batch length mask. Padding must never count as recorded speech.
+        waves, lengths = self._model.resampler(
+            audio.reshape(1, -1), np.array([audio.size], dtype=np.int64), sr)
+        size = next((n for n in _CUDA_SAMPLES if n >= waves.shape[1]), waves.shape[1])
+        if size > waves.shape[1]:
+            waves = np.pad(waves, ((0, 0), (0, size - waves.shape[1])))
+        if self._fast_asr is not None:
+            try:
+                return next(iter(self._fast_asr.recognize_batch(waves, lengths))).text.strip()
+            except Exception:
+                self._fast_asr = None
+                log.warning("Retrying without CUDA graph", exc_info=True)
+        return next(iter(self._model.asr.recognize_batch(waves, lengths))).text.strip()
 
     def transcribe(self, audio: np.ndarray, sample_rate: int, urgent: bool = True) -> str:
         """Dictation (``urgent``) goes before meeting notes and file transcription."""
@@ -263,6 +299,13 @@ class Transcriber:
             limit = WHISPER_MAX_S if whisper else LONG_AUDIO_S
             if audio.size / sample_rate > limit:
                 text = self._transcribe_long(audio, sample_rate)
+            elif urgent and self._cuda_batches and audio.size * 16000 <= _CUDA_SAMPLES[-1] * sample_rate:
+                try:
+                    text = self._recognize_padded(audio, sample_rate)
+                except Exception:
+                    self._cuda_batches = False
+                    log.warning("Retrying with standard ASR", exc_info=True)
+                    text = str(self._model.recognize(audio, sample_rate=sample_rate)).strip()
             else:
                 text = str(self._model.recognize(audio, sample_rate=sample_rate)).strip()
             return drop_ghosts(text) if whisper else text

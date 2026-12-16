@@ -645,9 +645,6 @@ class DictionaryPage(QScrollArea):
         self.snip_list.setSpacing(0)
         snip.addLayout(self.snip_list)
 
-        self.pending = Label()
-        self.pending.setObjectName("faint")
-        lay.addWidget(self.pending)
         lay.addStretch(1)
 
     def refresh(self) -> None:
@@ -677,7 +674,23 @@ class DictionaryPage(QScrollArea):
         self.chips_host.updateGeometry()
 
         clear_layout(self.corr_list)
-        if not corrections:
+        pending = self.ctl.dictionary.pending_snapshot()
+        if pending:
+            hint = Label("Fix it again to learn it automatically, or save it now.")
+            hint.setObjectName("muted")
+            hint.setWordWrap(True)
+            self.corr_list.addWidget(hint)
+        for heard, meant in pending:
+            buttons = QWidget()
+            actions = QHBoxLayout(buttons)
+            actions.setContentsMargins(0, 0, 0, 0)
+            for title, accept in (("Learn", True), ("Dismiss", False)):
+                button = QPushButton(title)
+                button.clicked.connect(lambda _=False, h=heard, m=meant, a=accept:
+                                       self._review_pending(h, m, a))
+                actions.addWidget(button)
+            self.corr_list.addWidget(setting_row(f"{heard}  →  {meant}", "Pending", buttons))
+        if not corrections and not pending:
             none = Label("Nothing learned yet. Fix a misheard word after dictating and it appears here.")
             none.setObjectName("faint")
             none.setWordWrap(True)
@@ -706,10 +719,9 @@ class DictionaryPage(QScrollArea):
             preview = preview if len(preview) <= 90 else preview[:87] + "…"
             self.snip_list.addWidget(setting_row(f"“{trigger}”", preview, x, first=i == 0))
 
-        n = len(self.ctl.dictionary.pending)
-        self.pending.setVisible(bool(n))
-        self.pending.setText(f"{n} more fix{'es' if n != 1 else ''} waiting to be seen a second time."
-                             if n else "")
+    def _review_pending(self, heard: str, meant: str, accept: bool) -> None:
+        self.ctl.dictionary.review_pending(heard, meant, accept)
+        self.refresh()
 
     def _import(self) -> None:
         from PySide6.QtWidgets import QFileDialog

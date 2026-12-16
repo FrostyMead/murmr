@@ -127,13 +127,24 @@ class EditReview:
     swaps: list[Correction]  # every word swap, learnable or not
 
 
+def _short_fix(a: list[str], b: list[str]) -> bool:
+    """A whole name can change spelling without leaving a single matching token."""
+    if not (1 <= len(a) <= 3 and 1 <= len(b) <= 3):
+        return False
+    heard, meant = " ".join(a), " ".join(b)
+    return (not _common_only(heard) and not _common_only(meant)
+            and min(len(_letters(heard)), len(_letters(meant))) >= 3
+            and not any(ch.isdigit() for ch in heard + meant)
+            and similarity(heard, meant) >= 0.75)
+
+
 def review_edit(inserted: str, final: str) -> EditReview:
     a = _WORD.findall(inserted)
     b = _WORD.findall(final)
     if a == b:
         return EditReview("unchanged", [])  # punctuation only, or nothing at all
-    if not a or not b or difflib.SequenceMatcher(
-            None, [w.lower() for w in a], [w.lower() for w in b]).ratio() < 0.5:
+    overall = difflib.SequenceMatcher(None, [w.lower() for w in a], [w.lower() for w in b]).ratio()
+    if not a or not b or (overall < 0.5 and not _short_fix(a, b)):
         return EditReview("rewrite", [])
     swaps, clean = [], True
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
@@ -210,7 +221,7 @@ def find_corrections(inserted: str, final: str) -> list[Correction]:
     if not a or not b:
         return []
     overall = difflib.SequenceMatcher(None, [w.lower() for w in a], [w.lower() for w in b]).ratio()
-    if overall < 0.5:
+    if overall < 0.5 and not _short_fix(a, b):
         return []  # rewritten, not corrected
     out = []
     sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
@@ -223,7 +234,8 @@ def find_corrections(inserted: str, final: str) -> list[Correction]:
         if _common_only(meant) and _common_only(heard):
             continue  # "their" -> "there", "Tuesday" -> "Wednesday": edits, not mishearings
         case_only = heard.lower() == meant.lower()
-        if not case_only and _letters(heard) == _letters(meant):
+        joined_name = i2 - i1 > 1 and j2 - j1 == 1 and _is_distinctive(meant)
+        if not case_only and not joined_name and _letters(heard) == _letters(meant):
             continue  # punctuation / apostrophe style only
         if case_only or similarity(heard, meant) >= 0.55:
             out.append(Correction(heard, meant))
@@ -284,6 +296,21 @@ class Dictionary:
         """Seen once: one more identical fix and it's learned."""
         entry = self.pending.get(c.heard.lower())
         return bool(entry) and entry.get("meant") == c.meant
+
+    def pending_snapshot(self) -> list[tuple[str, str]]:
+        with self._lock:
+            return [(key, item["meant"]) for key, item in reversed(self.pending.items())]
+
+    def review_pending(self, heard: str, meant: str, accept: bool) -> None:
+        with self._lock:
+            correction = Correction(heard, meant)
+            if not self.is_pending(correction):
+                return  # the watcher already confirmed or replaced this suggestion
+            if accept:
+                self.learn(correction)
+            else:
+                del self.pending[heard.lower()]
+                self.save()
 
     def learn(self, c: Correction) -> bool:
         """Record a correction. Returns True when it became active."""
@@ -627,8 +654,8 @@ class TrainingStore:
 class CorrectionWatcher:
     """Polls the field we pasted into and diffs what the user changed."""
 
-    POLL_S = 0.3  # right after pasting, when fixes happen
-    MAX_POLL_S = 2.0  # backs off to this while nothing changes
+    POLL_S = 0.15
+    MAX_POLL_S = 0.35
     WATCH_S = 45.0
 
     def __init__(self, dictionary: Dictionary,
@@ -657,7 +684,7 @@ class CorrectionWatcher:
 
     def _run(self, s: dict, wake: threading.Event) -> None:
         interval, seen = self.POLL_S, None
-        while not wake.wait(interval):
+        while not wake.is_set():
             with self._lock:
                 if self._session is not s:
                     return
@@ -668,22 +695,34 @@ class CorrectionWatcher:
                 interval = min(self.MAX_POLL_S, interval * 1.5)
             else:
                 interval, seen = self.POLL_S, text
+            wake.wait(interval)
 
     def _poll(self, s: dict) -> bool:
         """One look at the field. False when the watch is over."""
         text = s["focus"].read_text()
         s["_text"] = text
         if text is not None:
+            s["misses"] = 0
             region = edited_region(s["before"], text).strip()
             if region and similarity(region, s["inserted"]) >= 0.4:
                 s["last"] = region
             elif not text.strip() and s["last"] is not None:
                 self.finish(s)  # field cleared: message was sent
                 return False
-        if text is None or time.monotonic() > s["deadline"]:
+        else:
+            s["misses"] = s.get("misses", 0) + 1
+        if s["misses"] >= 3 or time.monotonic() > s["deadline"]:
             self.finish(s)
             return False
         return True
+
+    def finish_latest(self) -> None:
+        """Catch an edit made between polls before the next paste or shutdown."""
+        with self._lock:
+            session = self._session
+        if session is not None:
+            self._poll(session)
+            self.finish(session)
 
     def finish(self, expected: dict | None = None) -> None:
         """End the watch. With ``expected``, only if that's still the current one: a slow
@@ -702,7 +741,10 @@ class CorrectionWatcher:
             return
         saved = ""
         if s["sample"] and self.on_final:
-            saved = self.on_final(s["sample"], inserted, final) or ""
+            try:
+                saved = self.on_final(s["sample"], inserted, final) or ""
+            except Exception:
+                log.exception("Could not save training feedback")
         learned, pending = [], []
         for c in find_corrections(inserted, final):
             if self.dictionary.learn(c):

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 from . import autostart, focus, styles, textproc
 from . import config as config_mod
 from .asr import Transcriber
-from .audio import make_recorder
+from .audio import Recorder, make_recorder
 from .card import CopyCard
 from .dictation import format_dictation, wait_for_speech
 from .learn import CorrectionWatcher, Dictionary, TrainingStore
@@ -31,7 +31,7 @@ from .icons import app_icon, tray_icon
 from .inject import Injector
 from .overlay import Overlay
 from .sounds import Sounds
-from .streaming import LiveSession
+from .streaming import POLL_MS, LiveSession
 
 log = logging.getLogger("whispa")
 
@@ -53,6 +53,7 @@ class Bridge(QObject):
     update_notice = Signal(str)
     update_restart = Signal()
     history_changed = Signal()
+    dictionary_changed = Signal()
     update_changed = Signal()
     update_auto = Signal()  # an update is downloading for an automatic restart
     paste_last = Signal()
@@ -160,7 +161,7 @@ class MurmrApp:
                          if cfg.save_training_audio and capabilities.can_train() else None)
         self.watcher = CorrectionWatcher(
             self.dictionary, on_final=self._review_sample,
-            on_feedback=lambda msg: self.bridge.notice.emit(msg, False))
+            on_feedback=self._edit_feedback)
         self.mode = "dictate"
         self.card = CopyCard()
 
@@ -194,6 +195,7 @@ class MurmrApp:
         b.show_card.connect(lambda text, why: self.card.show_text(text, self.overlay.anchor, why))
         b.captured.connect(self._on_captured)
         b.history_changed.connect(lambda: self.window and self.window.history_changed())
+        b.dictionary_changed.connect(lambda: self.window and self.window.dictionary.refresh())
         b.learned.connect(lambda words: self.overlay.flash(f"Learned: {words}", seconds=2.5))
         b.paste_last.connect(self.paste_last)
         b.cycle_mode.connect(self.cycle_mode)
@@ -263,7 +265,7 @@ class MurmrApp:
         self.captions_timer.setInterval(400)
         self.captions_timer.timeout.connect(self._update_captions)
         self.live_timer = QTimer()
-        self.live_timer.setInterval(2000)
+        self.live_timer.setInterval(POLL_MS)
         self.live_timer.timeout.connect(self._poll_live)
         self._apply_action_hotkeys()
 
@@ -694,7 +696,8 @@ class MurmrApp:
     def _on_start(self, mode: str = "dictate") -> None:
         if self.recording:
             return
-        self.watcher.finish()  # a new dictation ends the edit-watch of the previous one
+        # Read the previous field once more without delaying microphone startup.
+        self.worker.submit(self.watcher.finish_latest)
         if self._speaker is not None and self._speaker.speaking:
             self._speaker.stop()  # don't dictate over Murmr reading aloud (the mic would hear it)
         if mode == "command" and self.tuning_active():
@@ -980,20 +983,30 @@ class MurmrApp:
             target["done"].set()
 
     def _end_recording(self, then=None) -> None:
-        """Stop recording now; the mic closes on the audio thread, then ``then(audio, sr)``."""
+        """Hand off captured samples before waiting for the mic driver to close."""
         self.recording = False
         self.max_timer.stop()
         self.live_timer.stop()
         self.tray.setIcon(tray_icon(False))
 
         def close_mic():
+            delivered = False
+
+            def deliver(audio, sr):
+                nonlocal delivered
+                delivered = True
+                if then is not None:
+                    then(audio, sr)
+
             try:
-                audio, sr = self.recorder.stop()
+                if isinstance(self.recorder, Recorder):
+                    self.recorder.stop(on_audio=deliver)
+                else:
+                    deliver(*self.recorder.stop())
             except Exception:  # noqa: BLE001 - a driver error: nothing was recorded
-                log.exception("Stopping the mic failed")
-                audio, sr = np.zeros(0, np.float32), 16000
-            if then is not None:
-                then(audio, sr)
+                log.exception("Stopping the mic or handing off audio failed")
+                if not delivered:
+                    deliver(np.zeros(0, np.float32), 16000)
             if getattr(self.recorder, "wedged", False):
                 self.bridge.mic_wedged.emit()
 
@@ -1004,6 +1017,7 @@ class MurmrApp:
             return
         self._job_seq += 1
         details = {"job": self._job_seq, "mode": self.mode, "live": self.live,
+                   "released": time.perf_counter(),
                    "target": getattr(self, "_rec_target", None), "names": self._screen_names}
         self.live = None
         self.pending += 1  # counted now, so Esc right after letting go can cancel it
@@ -1019,7 +1033,7 @@ class MurmrApp:
             task = self.worker.submit(self._process_command, audio, sr, details["job"])
         else:
             task = self.worker.submit(self._process, audio, sr, details["live"], details["target"],
-                                      details["job"], details["names"])
+                                      details["job"], details["names"], details.get("released"))
         task.add_done_callback(self._worker_finished)
 
     def _worker_finished(self, task):
@@ -1069,6 +1083,8 @@ class MurmrApp:
     def _poll_live(self) -> None:
         if self.recording and self.live is not None:
             try:
+                if not self.live.due(self.recorder.duration, self.recorder.samplerate):
+                    return
                 self.live.poll(self.recorder.samples_since, self.recorder.samplerate)
             except Exception:  # noqa: BLE001 - never break the recording over this
                 log.exception("Live transcription failed; transcribing at the end instead")
@@ -1086,20 +1102,21 @@ class MurmrApp:
 
     # -- worker thread ---------------------------------------------------
     def _process(self, audio, sr, live: LiveSession | None = None, target: dict | None = None,
-                 job: int | None = None, names: list[str] | None = None) -> None:
+                 job: int | None = None, names: list[str] | None = None,
+                 released: float | None = None) -> None:
         if self._cancelled(job):
             self.bridge.discarded.emit()
             return
         self.polisher.last_issue = ""
         self._cur_target = target  # where this recording started (Insert into original field)
         self._context_names = names if names is not None else []
-        partly_live = live is not None and bool(live.parts)
+        partly_live = live is not None and live.started
         try:
             if not wait_for_speech(self.transcriber, lambda: self._cancelled(job)):
                 self.bridge.discarded.emit()
                 return
             t0 = time.perf_counter()
-            if live is not None and live.parts:
+            if partly_live:
                 raw = live.finish(audio, sr)  # most of it was transcribed while you talked
             else:
                 raw = self.transcriber.transcribe(audio, sr)
@@ -1155,6 +1172,10 @@ class MurmrApp:
             log.exception("Keeping the dictation in history failed")
         try:
             self._deliver(text)
+            if released is not None:
+                sent = getattr(self.injector, "last_paste_at", None)
+                if sent is not None and sent >= released:
+                    log.info("Dictation release to paste shortcut: %.0f ms", (sent - released) * 1000)
         except Exception as exc:  # noqa: BLE001
             log.exception("Pasting failed")
             self.injector.copy(text)
@@ -1316,6 +1337,10 @@ class MurmrApp:
         space = self.cfg.append_space and not (text and _cjk(text[-1]))
         out = text + (" " if space else "")
         self.injector.inject(out)
+
+    def _edit_feedback(self, message: str) -> None:
+        self.bridge.notice.emit(message, False)
+        self.bridge.dictionary_changed.emit()
 
     def _watch_edits(self, text: str, sample: str | None) -> None:
         if self.cfg.learn_from_edits and self._focus.readable and self._before is not None:
@@ -1899,6 +1924,7 @@ class MurmrApp:
     # -- window ----------------------------------------------------------
     def show_window(self, page: int | None = None, section: str | None = None) -> None:
         """Open the window, optionally at a page and (Settings) a section such as "Updates"."""
+        self.worker.submit(self.watcher.finish_latest)
         if self.window is None:
             from .window import MainWindow
 
@@ -2505,6 +2531,11 @@ class MurmrApp:
         if getattr(self, "_shut_down", False):
             return
         self._shut_down = True
+        if getattr(self, "watcher", None) is not None:
+            try:
+                self.watcher.finish_latest()
+            except Exception:
+                log.exception("Could not finalize the last correction")
         for job in self._tuning.values():  # training in WSL would otherwise keep running
             if job.running:
                 job.cancel()
