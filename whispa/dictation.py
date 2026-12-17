@@ -10,6 +10,14 @@ from .formatting import preserve_versions
 
 log = logging.getLogger(__name__)
 
+_TECH_TERMS = {
+    "git hub": "GitHub", "git lab": "GitLab", "type script": "TypeScript",
+    "java script": "JavaScript", "node dot js": "Node.js", "node.js": "Node.js",
+    "vs code": "VS Code", "v s code": "VS Code", "c plus plus": "C++",
+    "c sharp": "C#", "a p i": "API", "s q l": "SQL", "j s o n": "JSON",
+    "h t t p s": "HTTPS", "h t m l": "HTML", "c s s": "CSS",
+}
+
 
 def wait_for_speech(transcriber, cancelled) -> bool:
     """Allow Escape during a first download and surface a failed load immediately."""
@@ -30,7 +38,9 @@ def format_dictation(raw: str, mode: str, cfg, dictionary, polisher, *,
     terms, corrections = dictionary.snapshot()
     known = {t.lower() for t in terms}
     names = [] if history else [n for n in context if n.lower() not in known]
-    replacements = {**corrections, **cfg.replacements}
+    technical = mode == "technical" or (cfg.mode == "auto" and styles.category(app) == "code")
+    defaults = _TECH_TERMS if technical and cfg.smart_formatting else {}
+    replacements = {**defaults, **corrections, **cfg.replacements}
     text = textproc.process(raw, fillers=cfg.remove_fillers, commands=cfg.voice_commands,
                             replacements=replacements, terms=terms, smart=cfg.smart_formatting,
                             self_corrections=mode != "exact" and cfg.self_corrections)
@@ -45,6 +55,8 @@ def format_dictation(raw: str, mode: str, cfg, dictionary, polisher, *,
             language="" if history else cfg.output_language, allow_drop=mode == "notes")
         if history and polisher.last_issue == "unavailable":
             raise RuntimeError(f"{styles.mode_name(mode)} needs the local AI")
+        if not polished or not polished.strip():
+            polished = text
         if cfg.smart_formatting:
             polished = preserve_versions(text, polished)
         if not triggers or textproc.find_snippets(polished, snippets) == triggers:

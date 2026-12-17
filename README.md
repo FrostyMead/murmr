@@ -123,12 +123,14 @@ icon for hands-free dictation, recent transcripts, settings, restart and quit.
 
 Launch at login starts Murmr quietly in the tray (`--background`).
 
-The first time Murmr starts, a short **welcome guide** walks through permissions (macOS), the
-microphone, trying the shortcut, and optional extras (local AI, launch at login). Settings → App →
-**Welcome guide** shows it again.
+Choose **Try dictation now** to use your default microphone, grant any required Mac
+permissions and test the shortcut. **Guided setup** also covers microphone selection
+and optional extras. Reopen the guide under **Settings → App → Welcome guide**.
+Use **Show advanced settings** within a category for more controls, or search all
+settings directly.
 
 ### Sync between your computers
-Settings → Privacy → **Sync**: switch it on on both computers, click **Pair a computer** on each, show a
+Settings → Privacy → Show advanced settings → **Sync**: switch it on on both computers, click **Pair a computer** on each, show a
 code on one and type it on the other. From then on your Dictionary (words, corrections,
 snippets) stays the same on both, and a speech model tuned on the PC is copied to the Mac
 (optional; read-aloud voices made from your recordings too, off by default).
@@ -172,6 +174,7 @@ Detection uses UI Automation on Windows and the Accessibility API on macOS. Linu
 ### Clean-up and fixing your mistakes
 - filler words ("um", "uh", "hmm") removed
 - say **"new line"** / **"new paragraph"** for line breaks, **"scratch that"** to drop the last sentence
+- say **"insert comma"**, **"insert question mark"** or **"insert full stop"** for explicit punctuation
 - your learned dictionary and `replacements` are applied
 - **local LLM polish** (automatic once Ollama is installed): handles self-corrections
   ("meet Tuesday, no wait, Wednesday" → "meet Wednesday"), stutters, false starts, grammar,
@@ -238,6 +241,10 @@ how each kind of app handles your words. Choose a single style like **Formal** t
 no wait, Wednesday” becomes “Meet Wednesday”. It looks for clear English revisions such as
 repeated phrases, dates, numbers and recipient names. Exact skips these corrections and AI editing.
 For more complex revisions, enable **AI clean-up** under **Speech**.
+
+With smart formatting on, Technical mode and automatic mode in supported code
+editors recognize terms like “type script”, “git hub” and “C plus plus”. Your
+own dictionary corrections take priority.
 
 | Where | Default | What it does |
 |---|---|---|

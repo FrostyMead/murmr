@@ -18,6 +18,10 @@ from whispa.revisions import resolve_revisions
     ("Send to John, I mean to Mike.", "Send to Mike."),
     ("Send it to Joe, no actually send it to Sam.", "Send it to Sam."),
     ("At 3 pm, no, make that 4 pm.", "At 4 pm."),
+    ("Meet Friday morning, change that to Thursday afternoon.", "Meet Thursday afternoon."),
+    ("Send it to Sara, no, Sam.", "Send it to Sam."),
+    ("We need 12, that should be 15.", "We need 15."),
+    ("Use version 4.0.3, I mean version 4.0.4.", "Use version 4.0.4."),
     ("Make it twenty dollars I mean thirty dollars.", "Make it thirty dollars."),
     ("I need five, sorry six, no wait seven.", "I need seven."),
     ("Try version four point zero point three, no wait four point zero point four.", "Try version 4.0.4."),
@@ -33,6 +37,7 @@ def test_offline_revisions(tmp_path, spoken, expected):
     "Tomorrow, sorry, I can't.", "There was no wait at the airport.",
     "I actually prefer the first one.", "I need a correction to my account.",
     "She said she was sorry she was late.",
+    "Call Sarah. No problem.", "Call Sarah, no thanks.",
     "Meet Tuesday.\nNo wait, Wednesday.", "We have no one on duty.",
 ])
 def test_ordinary_speech_is_preserved(text):

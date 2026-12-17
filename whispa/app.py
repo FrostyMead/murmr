@@ -662,7 +662,8 @@ class MurmrApp:
 
     # -- model -----------------------------------------------------------
     def _load_model(self) -> None:
-        focus.inspect()  # warm up the accessibility client (first call is slow)
+        # A slow accessibility provider must not delay loading speech recognition.
+        threading.Thread(target=focus.inspect, name="focus-warmup", daemon=True).start()
         try:
             self.transcriber.load()
             self.bridge.model_ready.emit(self.transcriber.backend)
@@ -1028,16 +1029,25 @@ class MurmrApp:
         if self._cancelled(details["job"]) or len(audio) < sr * self.cfg.min_duration_ms / 1000:
             self._on_discarded()
             return
-        self.sounds.play("stop")
-        if details["mode"] == "command":
-            task = self.worker.submit(self._process_command, audio, sr, details["job"])
-        else:
-            task = self.worker.submit(self._process, audio, sr, details["live"], details["target"],
-                                      details["job"], details["names"], details.get("released"))
+        try:
+            self.sounds.play("stop")
+        except Exception:
+            log.debug("Stop sound unavailable", exc_info=True)
+        try:
+            if details["mode"] == "command":
+                task = self.worker.submit(self._process_command, audio, sr, details["job"])
+            else:
+                task = self.worker.submit(self._process, audio, sr, details["live"], details["target"],
+                                          details["job"], details["names"], details.get("released"))
+        except RuntimeError:
+            self._on_failed("Dictation worker unavailable. Restart Murmr.")
+            return
         task.add_done_callback(self._worker_finished)
 
     def _worker_finished(self, task):
-        if not task.cancelled() and task.exception() is not None:
+        if task.cancelled():
+            self.bridge.discarded.emit()
+        elif task.exception() is not None:
             log.error("Dictation worker stopped unexpectedly", exc_info=task.exception())
             self.bridge.failed.emit("Dictation interrupted. Try again.")
 
@@ -1057,7 +1067,7 @@ class MurmrApp:
         self.overlay.flash("Cancelled", seconds=1.2)
 
     def _on_discarded(self) -> None:
-        self.pending -= 1
+        self.pending = max(0, self.pending - 1)
         self._restore_dock()
 
     def _restore_dock(self):
@@ -1130,6 +1140,7 @@ class MurmrApp:
             return
         # From here the transcript exists: whatever fails next, you get your words.
         self._card_reason = ""
+        self._focus = focus.Focus()
         try:
             text = self._clean(raw) if raw else ""
         except Exception:  # noqa: BLE001
@@ -1184,9 +1195,13 @@ class MurmrApp:
         try:
             # The label is what was heard (the audio doesn't contain AI edits or snippets).
             sample = self.training.add(audio, sr, raw) if self._keep_sample() else None
-            self._watch_edits(text, sample)
         except Exception:  # noqa: BLE001
+            sample = None
             log.exception("Keeping the recording for training failed")
+        try:
+            self._watch_edits(text, sample)
+        except Exception:
+            log.exception("Could not start learning from edits")
         self.bridge.done.emit(text)
 
     def _process_command(self, audio, sr, job: int | None = None) -> None:
@@ -1258,7 +1273,11 @@ class MurmrApp:
                 self.injector.copy(result)
                 self.bridge.show_card.emit(result, why)
             else:
-                self.injector.inject(result)  # replaces the selection, or inserts at the cursor
+                try:
+                    self.injector.inject(result, still_focused=lambda: focus.same_window(f) is not False)
+                except Exception:
+                    self.injector.copy(result)
+                    self.bridge.show_card.emit(result, "Couldn't paste the result. Text copied.")
             self._remember(instruction, result, len(audio) / sr, command=instruction)
             self.bridge.done.emit(result)
         except Exception as exc:  # noqa: BLE001
@@ -1291,7 +1310,6 @@ class MurmrApp:
         return start
 
     def _clean(self, raw: str) -> str:
-        self.hotkeys.wait_for_modifiers_released()
         self._focus = f = self._target()
         self._last_style = "exact" if f.is_password else self._mode_for(f)
         log.info("Style: %s (%s)", self._last_style, styles.category(f.app, f.title, f.is_terminal))
@@ -1336,7 +1354,7 @@ class MurmrApp:
 
         space = self.cfg.append_space and not (text and _cjk(text[-1]))
         out = text + (" " if space else "")
-        self.injector.inject(out)
+        self.injector.inject(out, still_focused=lambda: focus.same_window(f) is not False)
 
     def _edit_feedback(self, message: str) -> None:
         self.bridge.notice.emit(message, False)
@@ -1366,9 +1384,9 @@ class MurmrApp:
             self.bridge.history_changed.emit()
 
     def _on_done(self, text: str) -> None:
+        self._on_discarded()
         if self._welcome is not None:
             self._welcome.dictated(text)
-        self._on_discarded()
         if not self.recording and not text:
             self.overlay.flash(getattr(self, "_empty_reason", "") or "Didn't catch that", seconds=2.5)
             self._empty_reason = ""

@@ -425,13 +425,15 @@ class HotkeyService:
         with self._lock:
             self._capture = None
 
-    def wait_for_modifiers_released(self, timeout: float = 1.5) -> None:
+    def wait_for_modifiers_released(self, timeout: float = 1.5) -> bool:
         """Pasting while the user still holds Ctrl/Win would send the wrong shortcut."""
         deadline = time.monotonic() + timeout
         while self.sm.modifiers_held() and time.monotonic() < deadline:
-            time.sleep(0.02)
+            time.sleep(0.005)
         if self.sm.modifiers_held():
             log.warning("Modifiers still held after %.1fs: %s", timeout, self.sm.held)
+            return False
+        return True
 
     # -- event routing ---------------------------------------------------
     def _press(self, names: set[str], primary: str) -> None:

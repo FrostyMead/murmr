@@ -28,7 +28,20 @@ _BULLET_RE = re.compile(r"[ \t]*[,;]?[ \t]*\b(?:new |next )?bullet[ -]?points?\b
                         re.IGNORECASE)
 
 
+_PUNCTUATION = {"comma": ",", "question mark": "?", "exclamation mark": "!",
+                "full stop": ".", "period": ".", "colon": ":", "semicolon": ";"}
+_INSERT_MARK = re.compile(
+    r"[ \t]*[,.;:!?]?[ \t]*\binsert (" + "|".join(_PUNCTUATION)
+    + r")\b[,.!?]?[ \t]*", re.I)
+
+
 def apply_voice_commands(text: str) -> str:
+    def mark(m: re.Match) -> str:
+        symbol = _PUNCTUATION[m[1].lower()]
+        return symbol + (" " + _CAP if symbol in ".?!" else " ")
+
+    text = _INSERT_MARK.sub(mark, text)
+
     def repl(m: re.Match) -> str:
         nl = "\n\n" if "para" in m.group(1).lower() else "\n"
         return nl + _CAP
@@ -79,7 +92,10 @@ def apply_terms(text: str, terms: list[str], threshold: float = 0.84, min_len: i
         for size in (max(1, n - 1), n, n + 1) if n > 1 else (1, 2):
             for start, end, cand, ckey in index.get((key[0], size), ()):
                 if ckey == key:
-                    candidates.append((1., len(key), start, end, term if case_only else cand))
+                    # Screen context can restore distinctive identifiers such as
+                    # "useEffect" without turning an ordinary "will" into "Will".
+                    identifier = re.search(r"[a-z][A-Z]|[a-zA-Z]\d", term)
+                    candidates.append((1., len(key), start, end, term if case_only or identifier else cand))
                     continue
                 if size != n and (size > n or not case_only):
                     # Only combine split words on an exact match, e.g. "Py Torch".

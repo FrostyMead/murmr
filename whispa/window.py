@@ -818,17 +818,19 @@ class SettingsPage(QScrollArea):
 
         # Shortcuts
         sec = _section(lay, "Shortcuts")
+        primary_shortcuts = sec
         self.hotkey = HotkeyField(hotkey_labels(cfg.hotkey))
         self.hotkey.change_requested.connect(lambda: self._record("hotkey"))
         self.hotkey.cancel_requested.connect(self._cancel_record)
         sec.addWidget(setting_row("Push to talk", "Hold to dictate, release to insert the text.",
                                   self.hotkey, first=True))
+        sec = _section(lay, "More shortcuts")
         self.backup = HotkeyField(hotkey_labels(cfg.backup_hotkey) if cfg.backup_hotkey else ["Off"],
                                   optional=True)
         self.backup.change_requested.connect(lambda: self._record("backup_hotkey"))
         self.backup.cancel_requested.connect(self._cancel_record)
         sec.addWidget(setting_row("Backup push to talk", "Use this if another app takes over your shortcut.",
-                                  self.backup))
+                                  self.backup, first=True))
         self.hands = HotkeyField([hotkey_labels(cfg.hands_free_key)[0]] if cfg.hands_free_key else ["Off"],
                                  optional=True)
         self.hands.change_requested.connect(lambda: self._record("hands_free_key"))
@@ -873,7 +875,7 @@ class SettingsPage(QScrollArea):
         self.hotkey_msg.setObjectName("error")
         self.hotkey_msg.setWordWrap(True)
         self.hotkey_msg.setVisible(False)
-        sec.addWidget(self.hotkey_msg)
+        primary_shortcuts.addWidget(self.hotkey_msg)
 
         # Microphone
         sec = _section(lay, "Microphone")
@@ -903,7 +905,8 @@ class SettingsPage(QScrollArea):
                                        "Say “new line”, “new paragraph” or “scratch that”."))
         sec.addWidget(self._switch_row("smart_formatting", "Smart formatting",
                                        "Format versions (4.0.3), email addresses, prices, times and percentages."))
-        sec.addWidget(self._switch_row("append_space", "Add a space after each dictation", ""))
+        sec = _section(lay, "Pasting")
+        sec.addWidget(self._switch_row("append_space", "Add a space after each dictation", "", first=True))
         self.no_field = QComboBox()
         self.no_field.addItem("Show a copy card", "popup")
         self.no_field.addItem("Paste anyway", "paste")
@@ -1398,12 +1401,15 @@ class SettingsPage(QScrollArea):
         self.mode_hint.setText(hint)
 
     _CATEGORIES = {
-        "Dictation": ("Dictation modes", "Writing"),
-        "Shortcuts": ("Shortcuts", "Read aloud"),
-        "Speech": ("Microphone", "Recognition", "Smart features", "Speech model"),
+        "Dictation": ("Dictation modes", "Writing", "Pasting"),
+        "Shortcuts": ("Shortcuts", "More shortcuts", "Read aloud"),
+        "Speech": ("Microphone", "Smart features", "Recognition", "Speech model"),
         "Privacy": ("Permissions", "History", "Your voice", "Sync"),
         "App": ("App", "Updates"),
     }
+
+    _ADVANCED = {"Pasting", "More shortcuts", "Read aloud", "Recognition", "Speech model",
+                 "Your voice", "Sync"}
 
     def _add_categories(self, lay: QVBoxLayout) -> None:
         self.find_setting = QLineEdit()
@@ -1430,7 +1436,6 @@ class SettingsPage(QScrollArea):
             self.tabs.addButton(button)
             tabs.addWidget(button)
             button.setChecked(name == "Dictation")
-        self.tabs.buttonClicked.connect(lambda _: self._filter_settings(""))
         lay.insertWidget(1, self.tab_bar)
         self.no_settings = Label("No matching settings")
         self.no_settings.setObjectName("muted")
@@ -1450,17 +1455,32 @@ class SettingsPage(QScrollArea):
                         lay.removeWidget(item)
                         lay.insertWidget(3 + 2 * len(self._sections) + offset, item)
                     self._sections.append((title, group, category))
+        self.advanced = QPushButton(self.widget())
+        self.advanced.setCheckable(True)
+        self.advanced.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.advanced.clicked.connect(lambda: self._filter_settings("", reset_scroll=False))
+        self.tabs.buttonClicked.connect(lambda _: self.advanced.setChecked(False))
+        self.tabs.buttonClicked.connect(lambda _: self._filter_settings(""))
         self.find_setting.textChanged.connect(self._filter_settings)
         self._filter_settings("")
 
-    def _filter_settings(self, query: str):
+    def _filter_settings(self, query: str, reset_scroll: bool = True):
         words = query.casefold().split()
         category = self.tabs.checkedButton().text()
         self.tab_bar.setVisible(not words)
         self._show_mode_options()
+        extra = [h for h, _, tab in self._sections if tab == category and h.text() in self._ADVANCED]
+        self.advanced.setVisible(bool(extra) and not words)
+        if extra and not words:
+            layout = self.widget().layout()
+            layout.removeWidget(self.advanced)
+            layout.insertWidget(layout.indexOf(extra[0]), self.advanced)
+            self.advanced.setText("Hide advanced settings" if self.advanced.isChecked()
+                                  else "Show advanced settings")
+            self.advanced.setToolTip(", ".join(h.text() for h in extra))
         any_match = False
         for title, group, tab in self._sections:
-            match = tab == category
+            match = tab == category and (title.text() not in self._ADVANCED or self.advanced.isChecked())
             if words:
                 text = " ".join([title.text(), tab] + [lab.text() for lab in group.findChildren(QLabel)])
                 if title.text() == "Dictation modes":
@@ -1474,7 +1494,8 @@ class SettingsPage(QScrollArea):
         self.status.setVisible(about)
         self.about_host.setVisible(about)
         self.no_settings.setVisible(not (any_match or about))
-        self.verticalScrollBar().setValue(0)
+        if reset_scroll:
+            self.verticalScrollBar().setValue(0)
 
     def show_section(self, title: str) -> None:
         """Open the right category for links from the tray or other pages."""
@@ -1482,6 +1503,9 @@ class SettingsPage(QScrollArea):
         for heading, _, tab in self._sections:
             if heading.text() == title:
                 next(b for b in self.tabs.buttons() if b.text() == tab).click()
+                if title in self._ADVANCED:
+                    self.advanced.setChecked(True)
+                    self._filter_settings("")
                 QTimer.singleShot(120, self, lambda: self._scroll_to(heading))
                 return
 

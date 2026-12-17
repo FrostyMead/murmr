@@ -103,6 +103,9 @@ def test_welcome_guide_walks_through_and_finishes():
     w = WelcomeDialog(Ctl(), mic_options=[("USB mic", "USB")])
     w.meter.open = lambda device: None
     w.show()
+    w.quick_btn.click()
+    assert w.steps[w.stack.currentIndex()] == "try" and w.next_btn.text() == "Done"
+    w.go(0)
     names = []
     while True:
         names.append(w.steps[w.stack.currentIndex()])
@@ -122,6 +125,7 @@ def test_welcome_guide_walks_through_and_finishes():
         app.processEvents()
         time.sleep(0.02)
     assert "Hello there" in w.box.toPlainText()
+    assert "paste" in w.try_msg.text().lower()
     w.ai_btn.click()
     assert settings["ai"]
     w.go(len(w.steps) - 1)
