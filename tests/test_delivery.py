@@ -56,6 +56,19 @@ def test_normal_dictation_is_remembered_and_pasted():
     assert a.bridge.done.calls == [("Hello there.",)]
 
 
+def test_training_save_failure_does_not_disable_corrections():
+    from unittest.mock import Mock
+
+    a = make_app()
+    a._keep_sample = lambda: True
+    a.training = Mock()
+    a.training.add.side_effect = OSError("disk full")
+    a._watch_edits = Mock()
+    a._process(AUDIO, 16000)
+    a._watch_edits.assert_called_once_with("Hello there.", None)
+    assert a.bridge.done.calls == [("Hello there.",)]
+
+
 def test_tidying_fails_you_get_the_words_as_heard():
     def boom(raw):
         raise RuntimeError("textproc exploded")

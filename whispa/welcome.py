@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QPlainTextEdit, QProgressBar,
                                QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -84,6 +85,8 @@ class LevelMeter:
 
 
 class WelcomeDialog(QDialog):
+    microphones_found = Signal(list)
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
         guard_wheel(self)  # scrolling past the microphone list never changes it
@@ -101,6 +104,7 @@ QProgressBar::chunk {{ background: {pal.success}; border-radius: 5px; }}
 """)
         self.meter = LevelMeter()
         self._tried = False
+        self._quick = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(36, 30, 36, 22)
@@ -147,14 +151,25 @@ QProgressBar::chunk {{ background: {pal.success}; border-radius: 5px; }}
         for i, (title, text) in enumerate((
                 ("Hold, talk, let go", f"Hold {key}, say what you want to write, and let go. The "
                  "text appears wherever your cursor is."),
-                ("Private by design", "Your voice is turned into text on this computer. Audio and "
-                 "text are never sent anywhere."),
-                ("Gets to know you", "Fix a word Murmr got wrong and it learns it. Add names and "
-                 "terms in the Dictionary."))):
+                ("Local dictation", "Murmr turns speech into text on this computer."),
+                ("Your dictionary", "Correct a name after pasting, or add words in Dictionary. "
+                 "You can review suggested corrections there too."))):
             inner.addWidget(setting_row(title, text, None, first=i == 0))
         lay.addWidget(frame)
+        self.quick_btn = QPushButton("Try dictation now")
+        self.quick_btn.setObjectName("primary")
+        self.quick_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.quick_btn.clicked.connect(self._quick_start)
+        lay.addWidget(self.quick_btn)
         lay.addStretch(1)
         self._add(page, "welcome")
+
+    def _quick_start(self):
+        self._quick = True
+        if "permissions" in self.steps and not all((self.ctl.permissions() or {}).values()):
+            self.go(self.steps.index("permissions"))
+        else:
+            self.go(self.steps.index("try"))
 
     def _permissions_step(self) -> None:
         from .macperms import KINDS, LABELS, WHY
@@ -192,24 +207,12 @@ QProgressBar::chunk {{ background: {pal.success}; border-radius: 5px; }}
 
     def _mic_step(self, mic_options) -> None:
         page, lay = _step("Your microphone", "Say something: the bar should move.")
-        if mic_options is None:
-            try:
-                from .audio import input_devices
-
-                mic_options = input_devices()
-            except Exception:  # noqa: BLE001
-                mic_options = []
+        self._scan_needed = mic_options is None
+        self.microphones_found.connect(self._set_microphones)
         frame, inner = card()
         self.mic = QComboBox()
         self.mic.setMinimumWidth(280)
-        self.mic.addItem("System default", None)
-        for label, value in mic_options:
-            self.mic.addItem(label, value)
-        current = self.ctl.cfg.input_device
-        if current not in (None, ""):
-            idx = self.mic.findData(current)
-            if idx >= 0:
-                self.mic.setCurrentIndex(idx)
+        self._set_microphones(mic_options or [])
         self.mic.currentIndexChanged.connect(self._mic_changed)
         inner.addWidget(setting_row("Microphone", "", self.mic, first=True))
         self.level_bar = QProgressBar()
@@ -250,6 +253,9 @@ QProgressBar::chunk {{ background: {pal.success}; border-radius: 5px; }}
         self.try_msg.setObjectName("faint")
         self.try_msg.setWordWrap(True)
         lay.addWidget(self.try_msg)
+        mic = QPushButton("Check or change microphone")
+        mic.clicked.connect(lambda: self.go(self.steps.index("mic")))
+        lay.addWidget(mic)
         lay.addStretch(1)
         self._update_try_text()
         self._add(page, "try")
@@ -307,20 +313,35 @@ QProgressBar::chunk {{ background: {pal.success}; border-radius: 5px; }}
         index = max(0, min(index, self.stack.count() - 1))
         self.stack.setCurrentIndex(index)
         name = self.steps[index]
+        if name == "welcome":
+            self._quick = False
+        self.next_btn.setDefault(name != "welcome")
+        self.quick_btn.setDefault(name == "welcome")
+        self.next_btn.setObjectName("" if name == "welcome" else "primary")
+        self.next_btn.style().unpolish(self.next_btn)
+        self.next_btn.style().polish(self.next_btn)
         last = index == self.stack.count() - 1
         self.back_btn.setVisible(index > 0)
-        self.skip_btn.setVisible(not last)
-        self.next_btn.setText("Done" if last else "Next")
-        self.dots.setText(f"Step {index + 1} of {self.stack.count()}")
+        self.next_btn.setText("Done" if last or (self._quick and name == "try")
+                              else "Guided setup" if name == "welcome" else "Next")
+        self.dots.setText("Quick setup" if self._quick else f"Step {index + 1} of {self.stack.count()}")
+        self.skip_btn.setVisible(not last and not (self._quick and name == "try"))
         if name == "mic":
+            if self._scan_needed:
+                self._scan_needed = False
+                threading.Thread(target=self._scan_microphones, name="guide-mics", daemon=True).start()
             self._mic_changed()
         else:
             self.meter.close()
         if name == "try":
-            QTimer.singleShot(50, self.box.setFocus)
+            self._update_try_text()
+            QTimer.singleShot(50, self.box, self.box.setFocus)
 
     def _next(self) -> None:
-        if self.stack.currentIndex() == self.stack.count() - 1:
+        name = self.steps[self.stack.currentIndex()]
+        if self._quick and name == "permissions":
+            self.go(self.steps.index("try"))
+        elif name == "extras" or (self._quick and name == "try"):
             self.finish()
         else:
             self.go(self.stack.currentIndex() + 1)
@@ -377,12 +398,33 @@ QProgressBar::chunk {{ background: {pal.success}; border-radius: 5px; }}
         self.mic_msg.setText(f"Couldn't open this microphone: {err}" if err else
                              "Too quiet? Pick another microphone, or check it isn't muted.")
 
+    def _set_microphones(self, options):
+        current = self.ctl.cfg.input_device
+        with QSignalBlocker(self.mic):
+            self.mic.clear()
+            self.mic.addItem("System default", None)
+            for label, value in options:
+                self.mic.addItem(label, value)
+            if current not in (None, ""):
+                if self.mic.findData(current) < 0:
+                    self.mic.addItem(str(current), current)
+                self.mic.setCurrentIndex(self.mic.findData(current))
+
+    def _scan_microphones(self):
+        from .audio import input_devices
+
+        try:
+            self.microphones_found.emit(list(input_devices()))
+        except Exception:
+            log.debug("Microphone list unavailable", exc_info=True)
+
     def _update_try_text(self) -> None:
         status = self.ctl.status_text() if hasattr(self.ctl, "status_text") else "Ready"
-        if not status.startswith("Ready"):
-            self.try_text.setText("The speech model is still loading (the first time it's "
-                                  "downloaded, about 650 MB). You can try once it says Ready: "
-                                  f"{status}")
+        if "failed" in status.lower():
+            self.try_text.setText("The speech model couldn’t load. Check your connection and "
+                                  "restart Murmr to try again.")
+        elif not status.startswith("Ready"):
+            self.try_text.setText(f"{status} · You can check your microphone while you wait.")
         else:
             self.try_text.setText("Click in the box below, hold the shortcut, say a sentence, "
                                   "and let go.")
@@ -421,15 +463,21 @@ QProgressBar::chunk {{ background: {pal.success}; border-radius: 5px; }}
             return
 
         def check():
-            if text.strip() and text.strip()[:20] not in self.box.toPlainText():
-                self.box.insertPlainText(text)  # pasted somewhere else: show it here
+            if not self.isVisible() or self.steps[self.stack.currentIndex()] != "try":
+                return
+            if text.strip() not in self.box.toPlainText():
+                self.box.insertPlainText(text)
+                self.try_msg.setText("Speech recognized. I added the preview here because paste "
+                                     "wasn’t detected. Click in the box and try again.")
+                self.try_msg.setObjectName("muted")
+                return
             self.try_msg.setObjectName("ok")
             self.try_msg.style().unpolish(self.try_msg)
             self.try_msg.style().polish(self.try_msg)
             self.try_msg.setText("✓ That's it. It works the same in any app: email, chat, docs, "
                                  "anywhere you can type.")
 
-        QTimer.singleShot(800, check)
+        QTimer.singleShot(100, self, check)
 
     # -- local AI ------------------------------------------------------------
     def _setup_ai(self) -> None:

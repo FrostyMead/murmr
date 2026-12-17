@@ -10,14 +10,16 @@ import re
 _PAUSE = r"[,.:!?…—– \t-]+"
 _CUE = re.compile(
     rf"(?<![,.:!?…—– \t-]){_PAUSE}(?P<cue>(?:(?:no|sorry){_PAUSE})?"
-    rf"(?:wait|actually|make (?:it|that)|i mean(?:t)?)|sorry|or rather|correction|no){_PAUSE}", re.I)
+    rf"(?:wait|actually|make (?:it|that)|i mean(?:t)?|change that to|that should be)"
+    rf"|sorry|or rather|correction|no){_PAUSE}", re.I)
 _NUM = (r"(?:\d+(?:[,.:]\d+)*|zero|one|two|three|four|five|six|seven|eight|nine|ten|"
         r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
         r"(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
         r"(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)")
 _SLOTS = (
+    r"(?:version +|v)\d+(?:\.\d+)+",
     r"(?:(?:next|this|last) )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
-    r"today|tomorrow|yesterday|tonight)",
+    r"today|tomorrow|yesterday|tonight)(?: (?:morning|afternoon|evening|night))?",
     r"january|february|march|april|may|june|july|august|september|october|november|december",
     rf"[$£€]?{_NUM}(?: ?(?:[ap]\.?m\.?|percent|%|dollars?|minutes?|hours?|days?|weeks?))?",
 )
@@ -44,13 +46,13 @@ def _cut(left: str, right: str, match: re.Match) -> int | None:
                 return old.start() - start
     # "She said she was sorry she was late" is not a restart. Require a
     # pause or a stronger cue for prose than for matching values.
-    if cue in ("no", "wait") or (cue in ("sorry", "actually") and match[0].strip() == match["cue"]):
+    if cue in ("sorry", "actually") and match[0].strip() == match["cue"]:
         return None
     # "Please send it to Joe, no actually send it to Sam." Match at least
     # two words of the restart, within the same short clause.
     words = list(_WORD.finditer(left, max(0, len(left) - 160)))[-12:]
     restart = _WORD.findall(right[:96])
-    if len(restart) >= 3:
+    if len(restart) >= 3 and cue not in ("no", "wait"):
         for a, b in reversed(list(zip(words, words[1:]))):
             if (a[0].lower() == restart[0].lower()
                     and b[0].lower() == restart[1].lower()
@@ -60,7 +62,9 @@ def _cut(left: str, right: str, match: re.Match) -> int | None:
     if name:
         repeated = re.match(re.escape(name[1]) + " ", right, re.I)
         new = _NAME.match(right, repeated.end() if repeated else 0)
-        if new and new[0] not in ("It", "The", "We", "That", "Can", "What", "This", "How", "Do"):
+        if (new and new[0] not in ("It", "The", "We", "That", "Can", "What", "This", "How", "Do",
+                                   "I", "He", "She", "They", "You", "One", "Problem", "Thanks")
+                and (cue not in ("no", "wait") or match[0].startswith((",", "—", "-")))):
             return name.start(1 if repeated else 2)
     return None
 

@@ -79,6 +79,24 @@ def test_no_page_is_wider_than_the_window(window, width):
     assert (w.side.width() < 100) == (width < w.COMPACT_BELOW)  # icons-only sidebar when narrow
 
 
+def test_advanced_settings_are_reachable_by_search_and_links(window):
+    app, w = window
+    s = w.settings
+    w.show_page(w.pages.indexOf(s))
+    assert s.advanced.isVisible() and not s.no_field.isVisible()
+    s.advanced.click()
+    assert s.no_field.isVisible()
+    s.advanced.click()
+    s.find_setting.setText("Paste where I started")
+    assert s.no_field.isVisible() and not s.advanced.isVisible()
+    s.find_setting.clear()
+    assert not s.no_field.isVisible()
+    s.show_section("Read aloud")
+    assert s.voice.isVisible() and s.advanced.isChecked()
+    s.show_section("Updates")
+    assert not s.advanced.isVisible() and s.update_title.isVisible()
+
+
 def test_settings_search_and_device_refresh(window):
     app, w = window
     settings = w.settings

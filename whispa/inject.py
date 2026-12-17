@@ -94,7 +94,7 @@ def _is_wayland() -> bool:
 
 class Injector:
     def __init__(self, method: str = "auto", shortcut: str = "", restore_clipboard: bool = True,
-                 wait_for_release: Callable[[], None] | None = None):
+                 wait_for_release: Callable[[], bool | None] | None = None):
         self.method = method
         self.shortcut = shortcut or ("cmd+v" if sys.platform == "darwin" else "ctrl+v")
         self.restore_clipboard = restore_clipboard
@@ -110,11 +110,14 @@ class Injector:
             self._kb = Controller()
         return self._kb
 
-    def inject(self, text: str) -> None:
+    def inject(self, text: str, *, still_focused: Callable[[], bool] | None = None) -> None:
         self.last_paste_at = None
         if not text:
             return
-        self.wait_for_release()
+        if self.wait_for_release() is False:
+            raise RuntimeError("Release the shortcut keys before pasting")
+        if still_focused is not None and not still_focused():
+            raise RuntimeError("Window changed before paste")
         method = self.method
         if method == "auto":
             method = "wayland" if _is_wayland() else "clipboard"
@@ -125,11 +128,7 @@ class Injector:
         if method == "type":
             self._type(text)
             return
-        try:
-            self._paste(text)
-        except Exception as exc:  # noqa: BLE001 - clipboard backends fail in odd ways
-            log.warning("Clipboard paste failed (%s); typing instead", exc)
-            self._type(text)
+        self._paste(text, still_focused)
 
     def copy(self, text: str) -> None:
         """Put text on the clipboard (no paste, no restore)."""
@@ -149,7 +148,8 @@ class Injector:
 
         import pyperclip
 
-        self.wait_for_release()
+        if self.wait_for_release() is False:
+            return None
         try:
             previous = pyperclip.paste()
         except Exception:  # noqa: BLE001
@@ -191,7 +191,7 @@ class Injector:
             if line:
                 self.kb.type(line)
 
-    def _paste(self, text: str) -> None:
+    def _paste(self, text: str, still_focused: Callable[[], bool] | None = None) -> None:
         import pyperclip
 
         previous = None
@@ -200,9 +200,20 @@ class Injector:
                 previous = pyperclip.paste()
             except Exception:  # noqa: BLE001 - non-text clipboard content
                 previous = None
-        if not copy_private(text):  # kept out of clipboard history / managers where possible
-            pyperclip.copy(text)
-            time.sleep(0.04)  # allow asynchronous clipboard helpers to publish
+        try:
+            if not copy_private(text):
+                pyperclip.copy(text)
+                time.sleep(0.04)  # allow asynchronous clipboard helpers to publish
+        except Exception as exc:
+            if still_focused is not None and not still_focused():
+                raise RuntimeError("Window changed before typing") from exc
+            log.warning("Clipboard unavailable, typing instead")
+            self._type(text)
+            return
+        if still_focused is not None and not still_focused():
+            raise RuntimeError("Window changed before paste")
+        # Once the shortcut has started, a failure may mean the app already
+        # received it. Never type a second copy into the foreground window.
         # The native Windows and Mac calls have already published the text.
         self._send_shortcut(self.shortcut)
         self.last_paste_at = time.perf_counter()
